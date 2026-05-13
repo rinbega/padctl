@@ -5,6 +5,7 @@
 // run through the interpreter, and verify extracted values against reference oracle.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const linux = std.os.linux;
 const testing = std.testing;
@@ -54,7 +55,7 @@ const UhidInput2Event = extern struct {
 };
 
 fn openUhid() !posix.fd_t {
-    return posix.open("/dev/uhid", .{ .ACCMODE = .RDWR }, 0) catch |err| switch (err) {
+    return posix.openat(posix.AT.FDCWD, "/dev/uhid", .{ .ACCMODE = .RDWR }, 0) catch |err| switch (err) {
         error.AccessDenied, error.FileNotFound => return error.SkipZigTest,
         else => return err,
     };
@@ -74,7 +75,7 @@ fn uhidCreate(fd: posix.fd_t, vid: u16, pid: u16, rd_data: []const u8) !void {
     const bytes = std.mem.asBytes(&ev);
     const copy_len = @min(bytes.len, UHID_EVENT_SIZE);
     @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-    _ = try posix.write(fd, &buf);
+    _ = try compat_io.writeFd(fd, &buf);
 }
 
 fn uhidInput(fd: posix.fd_t, data: []const u8) !void {
@@ -86,13 +87,13 @@ fn uhidInput(fd: posix.fd_t, data: []const u8) !void {
     const bytes = std.mem.asBytes(&ev);
     const copy_len = @min(bytes.len, UHID_EVENT_SIZE);
     @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-    _ = try posix.write(fd, &buf);
+    _ = try compat_io.writeFd(fd, &buf);
 }
 
 fn uhidDestroy(fd: posix.fd_t) void {
     var buf: [UHID_EVENT_SIZE]u8 = std.mem.zeroes([UHID_EVENT_SIZE]u8);
     std.mem.writeInt(u32, buf[0..4], UHID_DESTROY, .little);
-    _ = posix.write(fd, &buf) catch {};
+    _ = compat_io.writeFd(fd, &buf) catch {};
 }
 
 fn findHidraw(vid: u16, pid: u16) !?[64]u8 {
@@ -101,8 +102,8 @@ fn findHidraw(vid: u16, pid: u16) !?[64]u8 {
     while (i < 64) : (i += 1) {
         var path_buf: [64]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/dev/hidraw{d}", .{i}) catch continue;
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
-        defer posix.close(fd);
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+        defer compat_io.closeFd(fd);
         var info: ioctl_mod.HidrawDevinfo = undefined;
         if (linux.ioctl(fd, ioctl_mod.HIDIOCGRAWINFO, @intFromPtr(&info)) != 0) continue;
         const dev_vid: u16 = @bitCast(info.vendor);
@@ -420,7 +421,7 @@ fn injectAndVerify(
     defer {
         cleanup.unregisterUhidFd(uhid_fd);
         uhidDestroy(uhid_fd);
-        posix.close(uhid_fd);
+        compat_io.closeFd(uhid_fd);
     }
 
     const rd = makeGenericRd(32, size);
@@ -429,7 +430,7 @@ fn injectAndVerify(
     while (rd_len > 0 and rd[rd_len - 1] == 0) rd_len -= 1;
     if (rd_len == 0) rd_len = 20; // minimum sane
     try uhidCreate(uhid_fd, vid, pid, rd[0..rd_len]);
-    std.Thread.sleep(100 * std.time.ns_per_ms);
+    compat_io.sleep(100 * std.time.ns_per_ms);
 
     const found = try findHidraw(vid, pid);
     if (found == null) return error.SkipZigTest;
@@ -438,9 +439,9 @@ fn injectAndVerify(
     const path_end = std.mem.indexOfScalar(u8, &path_buf, 0) orelse path_buf.len;
     const hidraw_path = path_buf[0..path_end];
 
-    const hidraw_fd = posix.open(hidraw_path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch
+    const hidraw_fd = posix.openat(posix.AT.FDCWD, hidraw_path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch
         return error.SkipZigTest;
-    defer posix.close(hidraw_fd);
+    defer compat_io.closeFd(hidraw_fd);
 
     try uhidInput(uhid_fd, packet[0..size]);
 

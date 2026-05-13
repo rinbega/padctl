@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const linux = std.os.linux;
 
@@ -8,8 +9,8 @@ pub const DEFAULT_SOCKET_PATH = "/run/padctl/padctl.sock";
 /// (daemon binds there before the file exists; no existence check here).
 /// Root or missing XDG_RUNTIME_DIR → system path for system-service compatibility.
 pub fn resolveSocketPath(buf: []u8) []const u8 {
-    if (posix.geteuid() != 0) {
-        if (posix.getenv("XDG_RUNTIME_DIR")) |xrd| {
+    if (compat_io.geteuid() != 0) {
+        if (compat_io.getenv("XDG_RUNTIME_DIR")) |xrd| {
             return resolveSocketPathForXrd(buf, xrd);
         }
     }
@@ -20,26 +21,26 @@ fn resolveSocketPathForXrd(buf: []u8, xrd: []const u8) []const u8 {
     return std.fmt.bufPrint(buf, "{s}/padctl.sock", .{xrd}) catch DEFAULT_SOCKET_PATH;
 }
 
-pub const ConnectError = posix.SocketError || posix.ConnectError || error{ PathTooLong, InvalidPath };
+pub const ConnectError = anyerror;
 
 pub fn connectToSocket(path: []const u8) ConnectError!posix.fd_t {
     if (path.len == 0 or path[0] != '/' or std.mem.indexOf(u8, path, "..") != null)
         return error.InvalidPath;
 
-    const fd = try posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0);
-    errdefer posix.close(fd);
+    const fd = try compat_io.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0);
+    errdefer compat_io.closeFd(fd);
 
     var addr: linux.sockaddr.un = .{ .family = posix.AF.UNIX, .path = undefined };
     @memset(&addr.path, 0);
     if (path.len >= addr.path.len) return error.PathTooLong;
     @memcpy(addr.path[0..path.len], path);
 
-    try posix.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un));
+    try compat_io.connect(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un));
     return fd;
 }
 
 pub fn sendCommand(fd: posix.fd_t, cmd: []const u8, buf: []u8) ![]const u8 {
-    _ = try posix.write(fd, cmd);
+    _ = try compat_io.writeFd(fd, cmd);
 
     var fds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }};
     const ready = posix.poll(&fds, 3000) catch return error.Io;
@@ -115,11 +116,11 @@ fn testSocketpair() ![2]posix.fd_t {
 
 test "sendCommand: socketpair round-trip" {
     const fds = try testSocketpair();
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     // Simulate server: write response on fds[1]
-    _ = try posix.write(fds[1], "OK fps\n");
+    _ = try compat_io.writeFd(fds[1], "OK fps\n");
 
     var buf: [256]u8 = undefined;
     const resp = try sendCommand(fds[0], "SWITCH fps\n", &buf);
@@ -128,9 +129,9 @@ test "sendCommand: socketpair round-trip" {
 
 test "sendCommand: empty response returns EndOfStream" {
     const fds = try testSocketpair();
-    defer posix.close(fds[0]);
+    defer compat_io.closeFd(fds[0]);
     // Close server side immediately
-    posix.close(fds[1]);
+    compat_io.closeFd(fds[1]);
 
     var buf: [256]u8 = undefined;
     const result = sendCommand(fds[0], "STATUS\n", &buf);

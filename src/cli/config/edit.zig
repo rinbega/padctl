@@ -1,10 +1,13 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 const posix = std.posix;
 const paths = @import("../../config/paths.zig");
 
 fn resolveEditor(allocator: std.mem.Allocator) ![]const u8 {
-    if (posix.getenv("VISUAL")) |v| return allocator.dupe(u8, v);
-    if (posix.getenv("EDITOR")) |e| return allocator.dupe(u8, e);
+    if (compat_io.getenv("VISUAL")) |v| return allocator.dupe(u8, v);
+    if (compat_io.getenv("EDITOR")) |e| return allocator.dupe(u8, e);
     return allocator.dupe(u8, "vi");
 }
 
@@ -33,10 +36,10 @@ pub fn run(allocator: std.mem.Allocator, name: ?[]const u8) !void {
 
         var found: ?[]u8 = null;
         outer: for (dirs) |dir| {
-            var d = if (std.fs.path.isAbsolute(dir))
-                std.fs.openDirAbsolute(dir, .{ .iterate = true }) catch continue
+            var d = if (fs.path.isAbsolute(dir))
+                fs.openDirAbsolute(dir, .{ .iterate = true }) catch continue
             else
-                std.fs.cwd().openDir(dir, .{ .iterate = true }) catch continue;
+                fs.cwd().openDir(dir, .{ .iterate = true }) catch continue;
             defer d.close();
             var it = d.iterate();
             while (try it.next()) |entry| {
@@ -48,7 +51,7 @@ pub fn run(allocator: std.mem.Allocator, name: ?[]const u8) !void {
         }
 
         if (found == null) {
-            _ = posix.write(posix.STDERR_FILENO, "No mapping files found. Use: padctl config edit <name>\n") catch 0;
+            _ = compat_io.writeFd(posix.STDERR_FILENO, "No mapping files found. Use: padctl config edit <name>\n") catch 0;
             return error.NoMappingFound;
         }
         break :blk found.?;
@@ -58,7 +61,7 @@ pub fn run(allocator: std.mem.Allocator, name: ?[]const u8) !void {
     const editor = try resolveEditor(allocator);
     defer allocator.free(editor);
 
-    var child = std.process.Child.init(&.{ editor, target }, allocator);
+    var child = compat_process.Child.init(&.{ editor, target }, allocator);
     child.stdin_behavior = .Inherit;
     child.stdout_behavior = .Inherit;
     child.stderr_behavior = .Inherit;
@@ -66,7 +69,7 @@ pub fn run(allocator: std.mem.Allocator, name: ?[]const u8) !void {
     _ = term;
 
     // Validate after edit
-    const result = std.process.Child.run(.{
+    const result = compat_process.Child.run(.{
         .allocator = allocator,
         .argv = &.{ "/proc/self/exe", "--validate", target },
     }) catch null;
@@ -74,10 +77,10 @@ pub fn run(allocator: std.mem.Allocator, name: ?[]const u8) !void {
         defer allocator.free(res.stdout);
         defer allocator.free(res.stderr);
         if (res.term == .Exited and res.term.Exited != 0) {
-            _ = posix.write(posix.STDERR_FILENO, "Validation errors:\n") catch 0;
-            _ = posix.write(posix.STDERR_FILENO, res.stderr) catch 0;
+            _ = compat_io.writeFd(posix.STDERR_FILENO, "Validation errors:\n") catch 0;
+            _ = compat_io.writeFd(posix.STDERR_FILENO, res.stderr) catch 0;
         } else {
-            _ = posix.write(posix.STDOUT_FILENO, "Validation: OK\n") catch 0;
+            _ = compat_io.writeFd(posix.STDOUT_FILENO, "Validation: OK\n") catch 0;
         }
     }
 }

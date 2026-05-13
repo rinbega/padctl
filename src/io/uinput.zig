@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const state = @import("../core/state.zig");
 const device = @import("../config/device.zig");
 const input_codes = @import("../config/input_codes.zig");
@@ -145,8 +146,8 @@ pub const UinputDevice = struct {
 
     pub fn create(cfg: *const device.OutputConfig) !UinputDevice {
         const flags = std.posix.O{ .ACCMODE = .RDWR, .NONBLOCK = true };
-        const fd = try std.posix.open("/dev/uinput", flags, 0);
-        errdefer std.posix.close(fd);
+        const fd = try std.posix.openat(std.posix.AT.FDCWD, "/dev/uinput", flags, 0);
+        errdefer compat_io.closeFd(fd);
 
         var has_abs = false;
         var has_key = false;
@@ -365,7 +366,7 @@ pub const UinputDevice = struct {
         if (n > 0) {
             events[n] = .{ .type = c.EV_SYN, .code = c.SYN_REPORT, .value = 0, .time = std.mem.zeroes(c.timeval) };
             n += 1;
-            _ = try std.posix.write(self.fd, std.mem.sliceAsBytes(events[0..n]));
+            _ = try compat_io.writeFd(self.fd, std.mem.sliceAsBytes(events[0..n]));
         }
 
         self.prev = s;
@@ -492,7 +493,7 @@ pub const UinputDevice = struct {
 
     pub fn close(self: *UinputDevice) void {
         _ = std.os.linux.ioctl(self.fd, UI_DEV_DESTROY, 0);
-        std.posix.close(self.fd);
+        compat_io.closeFd(self.fd);
     }
 };
 
@@ -501,8 +502,8 @@ pub const AuxDevice = struct {
 
     pub fn create(key_codes: []const u16, needs_rel: bool) !AuxDevice {
         const flags = std.posix.O{ .ACCMODE = .WRONLY, .NONBLOCK = true };
-        const fd = try std.posix.open("/dev/uinput", flags, 0);
-        errdefer std.posix.close(fd);
+        const fd = try std.posix.openat(std.posix.AT.FDCWD, "/dev/uinput", flags, 0);
+        errdefer compat_io.closeFd(fd);
 
         try ioctlInt(fd, UI_SET_EVBIT, c.EV_KEY);
         for (key_codes) |code| {
@@ -570,13 +571,13 @@ pub const AuxDevice = struct {
         if (n > 0) {
             buf[n] = .{ .type = c.EV_SYN, .code = c.SYN_REPORT, .value = 0, .time = std.mem.zeroes(c.timeval) };
             n += 1;
-            _ = try std.posix.write(self.fd, std.mem.sliceAsBytes(buf[0..n]));
+            _ = try compat_io.writeFd(self.fd, std.mem.sliceAsBytes(buf[0..n]));
         }
     }
 
     pub fn close(self: *AuxDevice) void {
         _ = std.os.linux.ioctl(self.fd, UI_DEV_DESTROY, 0);
-        std.posix.close(self.fd);
+        compat_io.closeFd(self.fd);
     }
 };
 
@@ -614,8 +615,8 @@ pub const TouchpadDevice = struct {
 
     pub fn create(cfg: *const device.TouchpadConfig) !TouchpadDevice {
         const flags = std.posix.O{ .ACCMODE = .RDWR, .NONBLOCK = true };
-        const fd = try std.posix.open("/dev/uinput", flags, 0);
-        errdefer std.posix.close(fd);
+        const fd = try std.posix.openat(std.posix.AT.FDCWD, "/dev/uinput", flags, 0);
+        errdefer compat_io.closeFd(fd);
 
         try ioctlInt(fd, UI_SET_EVBIT, c.EV_ABS);
         try ioctlInt(fd, UI_SET_EVBIT, c.EV_KEY);
@@ -724,7 +725,7 @@ pub const TouchpadDevice = struct {
         if (n > 0) {
             events[n] = .{ .type = c.EV_SYN, .code = c.SYN_REPORT, .value = 0, .time = std.mem.zeroes(c.timeval) };
             n += 1;
-            _ = try std.posix.write(self.fd, std.mem.sliceAsBytes(events[0..n]));
+            _ = try compat_io.writeFd(self.fd, std.mem.sliceAsBytes(events[0..n]));
         }
     }
 
@@ -749,7 +750,7 @@ pub const TouchpadDevice = struct {
 
     pub fn close(self: *TouchpadDevice) void {
         _ = std.os.linux.ioctl(self.fd, UI_DEV_DESTROY, 0);
-        std.posix.close(self.fd);
+        compat_io.closeFd(self.fd);
     }
 };
 
@@ -778,8 +779,8 @@ pub const GenericUinputDevice = struct {
 
     pub fn create(cfg: *const device.OutputConfig, gs: *const generic.GenericDeviceState) !GenericUinputDevice {
         const flags = std.posix.O{ .ACCMODE = .RDWR, .NONBLOCK = true };
-        const fd = try std.posix.open("/dev/uinput", flags, 0);
-        errdefer std.posix.close(fd);
+        const fd = try std.posix.openat(std.posix.AT.FDCWD, "/dev/uinput", flags, 0);
+        errdefer compat_io.closeFd(fd);
 
         var has_abs = false;
         var has_key = false;
@@ -841,7 +842,7 @@ pub const GenericUinputDevice = struct {
         if (n > 0) {
             events[n] = .{ .type = c.EV_SYN, .code = c.SYN_REPORT, .value = 0, .time = std.mem.zeroes(c.timeval) };
             n += 1;
-            _ = try std.posix.write(self.fd, std.mem.sliceAsBytes(events[0..n]));
+            _ = try compat_io.writeFd(self.fd, std.mem.sliceAsBytes(events[0..n]));
         }
         gs.prev_values = gs.values;
     }
@@ -867,7 +868,7 @@ pub const GenericUinputDevice = struct {
 
     pub fn close(self: *GenericUinputDevice) void {
         _ = std.os.linux.ioctl(self.fd, UI_DEV_DESTROY, 0);
-        std.posix.close(self.fd);
+        compat_io.closeFd(self.fd);
     }
 };
 
@@ -1094,9 +1095,9 @@ test "uinput: ioctl constant: UI_SET_RELBIT matches kernel value" {
 }
 
 test "uinput: pollFf drain loop: empty pipe returns null without blocking" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1112,14 +1113,14 @@ test "uinput: pollFf: two EV_FF events on the wire are observed one per call (no
     // in FIFO order — the drain loop must NOT collapse the batch into
     // the last event and discard the rest. Level-triggered ppoll will
     // re-fire as long as any remaining event is still unread.
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     const ev1 = c.input_event{ .type = c.EV_FF, .code = 0, .value = 1, .time = std.mem.zeroes(c.timeval) };
     const ev2 = c.input_event{ .type = c.EV_FF, .code = 1, .value = 0, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev1));
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev2));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev1));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev2));
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1145,9 +1146,9 @@ test "uinput: pollFf: rapid PLAY+STOP on same slot both observed" {
     // the rumble motor stays on until the next unrelated event clears
     // the slot by coincidence. The old drain loop lost the PLAY because
     // the STOP overwrote `result` before returning.
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1159,8 +1160,8 @@ test "uinput: pollFf: rapid PLAY+STOP on same slot both observed" {
 
     const ev_play = c.input_event{ .type = c.EV_FF, .code = 0, .value = 1, .time = std.mem.zeroes(c.timeval) };
     const ev_stop = c.input_event{ .type = c.EV_FF, .code = 0, .value = 0, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev_play));
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev_stop));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev_play));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev_stop));
 
     const first = try dev.pollFf();
     try std.testing.expect(first != null);
@@ -1181,9 +1182,9 @@ test "uinput: pollFf: rapid PLAY+STOP on same slot both observed" {
 }
 
 test "uinput: pollFfFd returns the fd" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1193,9 +1194,9 @@ test "uinput: pollFfFd returns the fd" {
 }
 
 test "uinput: ff_effects: initial state all zeros" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     const dev = UinputDevice{
         .fd = pfds[0],
@@ -1208,9 +1209,9 @@ test "uinput: ff_effects: initial state all zeros" {
 }
 
 test "uinput: pollFf play: returns stored ff_effects values" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1220,7 +1221,7 @@ test "uinput: pollFf play: returns stored ff_effects values" {
     dev.ff_effects[2] = .{ .strong = 0xffff, .weak = 0x8000 };
 
     const ev = c.input_event{ .type = c.EV_FF, .code = 2, .value = 1, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
 
     const result = try dev.pollFf();
     try std.testing.expect(result != null);
@@ -1230,9 +1231,9 @@ test "uinput: pollFf play: returns stored ff_effects values" {
 }
 
 test "uinput: pollFf play: carries effect_id and duration_ms for scheduler" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1242,7 +1243,7 @@ test "uinput: pollFf play: carries effect_id and duration_ms for scheduler" {
     dev.ff_effects[3] = .{ .strong = 0x4000, .weak = 0x2000, .length_ms = 500 };
 
     const ev = c.input_event{ .type = c.EV_FF, .code = 3, .value = 1, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
 
     const result = try dev.pollFf();
     try std.testing.expect(result != null);
@@ -1251,9 +1252,9 @@ test "uinput: pollFf play: carries effect_id and duration_ms for scheduler" {
 }
 
 test "uinput: pollFf play stop (value=0): returns zeros" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1262,7 +1263,7 @@ test "uinput: pollFf play stop (value=0): returns zeros" {
     dev.ff_effects[2] = .{ .strong = 0xffff, .weak = 0x8000 };
 
     const ev = c.input_event{ .type = c.EV_FF, .code = 2, .value = 0, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
 
     const result = try dev.pollFf();
     try std.testing.expect(result != null);
@@ -1271,9 +1272,9 @@ test "uinput: pollFf play stop (value=0): returns zeros" {
 }
 
 test "uinput: pollFf stop: carries effect_id from EV_FF code, duration_ms=0" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1285,7 +1286,7 @@ test "uinput: pollFf stop: carries effect_id from EV_FF code, duration_ms=0" {
     dev.ff_effects[4] = .{ .strong = 0x1111, .weak = 0x2222, .length_ms = 750 };
 
     const ev = c.input_event{ .type = c.EV_FF, .code = 4, .value = 0, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
 
     const result = try dev.pollFf();
     try std.testing.expect(result != null);
@@ -1300,9 +1301,9 @@ test "uinput: pollFf: out-of-range EV_FF code is dropped (returns null)" {
     // must be silently dropped rather than collapsed into a bogus
     // FfEvent{effect_id=0, strong=0, weak=0}. The latter would trigger
     // the downstream scheduler to spuriously stop the real slot 0 effect.
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1310,7 +1311,7 @@ test "uinput: pollFf: out-of-range EV_FF code is dropped (returns null)" {
     };
 
     const ev = c.input_event{ .type = c.EV_FF, .code = 16, .value = 1, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
 
     const result = try dev.pollFf();
     try std.testing.expectEqual(@as(?FfEvent, null), result);
@@ -1320,9 +1321,9 @@ test "uinput: pollFf: out-of-range id does not shadow a preceding valid play eve
     // If a valid play event for a real slot arrives in the same drain batch
     // as an out-of-range id, the valid event must be the one returned —
     // previously the out-of-range event overwrote `result` with zeros.
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1332,8 +1333,8 @@ test "uinput: pollFf: out-of-range id does not shadow a preceding valid play eve
 
     const valid = c.input_event{ .type = c.EV_FF, .code = 2, .value = 1, .time = std.mem.zeroes(c.timeval) };
     const garbage = c.input_event{ .type = c.EV_FF, .code = 42, .value = 0, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&valid));
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&garbage));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&valid));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&garbage));
 
     const result = try dev.pollFf();
     try std.testing.expect(result != null);
@@ -1344,9 +1345,9 @@ test "uinput: pollFf: out-of-range id does not shadow a preceding valid play eve
 }
 
 test "uinput: ff_effects: erase clears slot" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1360,9 +1361,9 @@ test "uinput: ff_effects: erase clears slot" {
 }
 
 test "uinput: ff_effects: upload stores strong and weak" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1377,9 +1378,9 @@ test "uinput: ff_effects: upload stores strong and weak" {
 }
 
 test "uinput: ff_effects: slot carries length_ms for auto-stop scheduling" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1416,9 +1417,9 @@ fn readEvents(read_fd: std.posix.fd_t, out: []c.input_event) usize {
 }
 
 test "uinput: UinputDevice.emit: axis diff writes correct input_events via pipe" {
-    const pfds = try std.posix.pipe2(.{});
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[1],
@@ -1450,9 +1451,9 @@ test "uinput: UinputDevice.emit: axis diff writes correct input_events via pipe"
 }
 
 test "uinput: UinputDevice.emit: no change produces no write" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[1],
@@ -1471,9 +1472,9 @@ test "uinput: UinputDevice.emit: no change produces no write" {
 }
 
 test "uinput: UinputDevice.emit: button press/release generates EV_KEY events" {
-    const pfds = try std.posix.pipe2(.{});
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[1],
@@ -1506,9 +1507,9 @@ test "uinput: UinputDevice.emit: button press/release generates EV_KEY events" {
 }
 
 test "uinput: UinputDevice.emit: dpad hat generates ABS_HAT0X/Y events" {
-    const pfds = try std.posix.pipe2(.{});
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[1],
@@ -1531,9 +1532,9 @@ test "uinput: UinputDevice.emit: dpad hat generates ABS_HAT0X/Y events" {
 }
 
 test "uinput: TouchpadDevice.emit: finger down generates MT protocol events" {
-    const pfds = try std.posix.pipe2(.{});
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = TouchpadDevice{
         .fd = pfds[1],
@@ -1564,9 +1565,9 @@ test "uinput: TouchpadDevice.emit: finger down generates MT protocol events" {
 }
 
 test "uinput: TouchpadDevice.emit: finger lift sends tracking_id=-1" {
-    const pfds = try std.posix.pipe2(.{});
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = TouchpadDevice{
         .fd = pfds[1],
@@ -1598,9 +1599,9 @@ test "uinput: TouchpadDevice.emit: finger lift sends tracking_id=-1" {
 }
 
 test "uinput: TouchpadDevice.emit: dual finger produces events for both slots" {
-    const pfds = try std.posix.pipe2(.{});
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = TouchpadDevice{
         .fd = pfds[1],
@@ -1632,9 +1633,9 @@ test "uinput: TouchpadDevice.emit: dual finger produces events for both slots" {
 }
 
 test "uinput: GenericUinputDevice.emitGeneric: differential events via pipe" {
-    const pfds = try std.posix.pipe2(.{});
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = GenericUinputDevice{ .fd = pfds[1] };
     var gs = generic.GenericDeviceState{};
@@ -1667,9 +1668,9 @@ test "uinput: GenericUinputDevice.emitGeneric: differential events via pipe" {
 }
 
 test "uinput: GenericUinputDevice.emitGeneric: no change produces no write" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = GenericUinputDevice{ .fd = pfds[1] };
     var gs = generic.GenericDeviceState{};
@@ -1718,9 +1719,9 @@ test "uinput: pollFf returns identical FfEvent regardless of dump_enabled" {
     // write, pollFf read) can't leak dump_enabled=true into subsequent
     // tests sharing the process.
     defer padctl_log.setEnabled(false);
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     var dev = UinputDevice{
         .fd = pfds[0],
@@ -1731,12 +1732,12 @@ test "uinput: pollFf returns identical FfEvent regardless of dump_enabled" {
     // With dump disabled (default).
     padctl_log.setEnabled(false);
     const ev = c.input_event{ .type = c.EV_FF, .code = 0, .value = 1, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
     const r1 = (try dev.pollFf()).?;
 
     // With dump enabled.
     padctl_log.setEnabled(true);
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
     const r2 = (try dev.pollFf()).?;
 
     // Both must be identical.

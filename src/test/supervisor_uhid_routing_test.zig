@@ -22,6 +22,7 @@
 //! `PADCTL_TEST_REQUIRE_UHID`).
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const builtin = @import("builtin");
 const testing = std.testing;
@@ -112,10 +113,10 @@ test "routing: primary + IMU cards share byte-identical uniq" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
-    const imu_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(imu_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
+    const imu_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(imu_fds[0]);
 
     const uniq_z = try uniq_mod.buildUniq(allocator, "Routing Test Pad", "sim-phys-0001", 0);
     defer allocator.free(uniq_z);
@@ -166,10 +167,10 @@ test "routing: primary descriptor contains EV_KEY, IMU descriptor does not" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
-    const imu_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(imu_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
+    const imu_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(imu_fds[0]);
 
     const uniq_z = try uniq_mod.buildUniq(allocator, "Routing Test Pad", "sim-phys-0002", 0);
     defer allocator.free(uniq_z);
@@ -222,8 +223,8 @@ test "routing: close emits UHID_DESTROY per card" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
 
     const uniq_z = try uniq_mod.buildUniq(allocator, "Destroy Pad", "sim-phys-0003", 0);
     defer allocator.free(uniq_z);
@@ -290,10 +291,10 @@ test "DeviceInstance.init: backend=uhid TOML routes via InitOptions test seam" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
-    const imu_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(imu_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
+    const imu_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(imu_fds[0]);
 
     const parsed = try device_mod.parseString(allocator, TEST_TOML_UHID_LEGAL);
     defer parsed.deinit();
@@ -374,10 +375,10 @@ test "T2: clone_vid_pid=false (default) → primary UHID vid=0xFADE pid=0xC001" 
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
-    const imu_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(imu_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
+    const imu_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(imu_fds[0]);
 
     const parsed = try device_mod.parseString(allocator, TEST_TOML_NO_CLONE);
     defer parsed.deinit();
@@ -445,10 +446,10 @@ test "T2: clone_vid_pid=true → primary UHID vid=device.vid pid=device.pid" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
-    const imu_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(imu_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
+    const imu_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(imu_fds[0]);
 
     const parsed = try device_mod.parseString(allocator, TEST_TOML_CLONE);
     defer parsed.deinit();

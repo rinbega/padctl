@@ -1,4 +1,7 @@
 const std = @import("std");
+const compat_process = @import("compat_process");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const paths = @import("../config/paths.zig");
 const user_config_mod = @import("../config/user_config.zig");
 const socket_client = @import("socket_client.zig");
@@ -24,7 +27,7 @@ pub const WriteError = error{
 /// Returns error.MalformedConfig if the existing file contains invalid TOML
 /// (the file is left untouched — the caller should warn and proceed with IPC).
 pub fn writeDiagnosticsConfig(allocator: std.mem.Allocator, dir_path: []const u8, dump: bool) WriteError!void {
-    std.fs.makeDirAbsolute(dir_path) catch |e| switch (e) {
+    fs.makeDirAbsolute(dir_path) catch |e| switch (e) {
         error.PathAlreadyExists => {},
         error.AccessDenied => return error.AccessDenied,
         else => return error.Unexpected,
@@ -73,11 +76,11 @@ pub fn runStatus(
     // Query daemon for live dump state.
     var daemon_state: []const u8 = "unknown (daemon not running)";
     if (socket_client.connectToSocket(socket_path)) |sock_fd| {
-        defer std.posix.close(sock_fd);
+        defer compat_io.closeFd(sock_fd);
         var resp_buf: [64]u8 = undefined;
         if (socket_client.sendCommand(sock_fd, "DUMP STATUS\n", &resp_buf)) |resp| {
             // Parse "OK dump=on\n" or "OK dump=off\n"
-            const trimmed = std.mem.trimRight(u8, resp, "\r\n");
+            const trimmed = compat_io.trimRight(u8, resp, "\r\n");
             if (std.mem.indexOf(u8, trimmed, "dump=on") != null) {
                 daemon_state = "enabled";
             } else if (std.mem.indexOf(u8, trimmed, "dump=off") != null) {
@@ -135,9 +138,9 @@ pub fn deleteLogFiles(log_dir: []const u8) u32 {
         var path_buf: [280]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ log_dir, name }) catch continue;
         // Check file exists before attempting delete.
-        std.fs.accessAbsolute(path, .{}) catch continue;
+        fs.accessAbsolute(path, .{}) catch continue;
         // Try direct delete first; fall back to sudo rm for root-owned files.
-        std.fs.deleteFileAbsolute(path) catch {
+        fs.deleteFileAbsolute(path) catch {
             if (sudoRm(path)) {
                 deleted += 1;
             }
@@ -154,10 +157,10 @@ pub fn deleteLogFiles(log_dir: []const u8) u32 {
 /// caller could turn this helper into a supply-chain gadget; the check
 /// fails closed rather than trusting the caller.
 fn isSafePadctlLogPath(path: []const u8) bool {
-    const basename = std.fs.path.basename(path);
+    const basename = fs.path.basename(path);
     if (!std.mem.eql(u8, basename, "padctl.log") and
         !std.mem.eql(u8, basename, "padctl.log.1")) return false;
-    const dir = std.fs.path.dirname(path) orelse return false;
+    const dir = fs.path.dirname(path) orelse return false;
     // Accept /var/log/padctl, /var/lib/padctl, or any dir ending in /padctl
     // (covers $XDG_STATE_HOME/padctl and ~/.local/state/padctl).
     return std.mem.eql(u8, dir, "/var/log/padctl") or
@@ -167,7 +170,7 @@ fn isSafePadctlLogPath(path: []const u8) bool {
 
 fn sudoRm(path: []const u8) bool {
     if (!isSafePadctlLogPath(path)) return false;
-    var child = std.process.Child.init(&.{ "sudo", "rm", "-f", path }, std.heap.page_allocator);
+    var child = compat_process.Child.init(&.{ "sudo", "rm", "-f", path }, std.heap.page_allocator);
     child.stdin_behavior = .Inherit;
     child.stdout_behavior = .Inherit;
     child.stderr_behavior = .Inherit;
@@ -250,7 +253,7 @@ pub fn runClear(
 
     // Check for TTY.
     const stdin_fd = std.posix.STDIN_FILENO;
-    if (!std.posix.isatty(stdin_fd)) {
+    if (!compat_io.isatty(stdin_fd)) {
         stderr.print("error: refusing to delete logs without interactive confirmation (stdin is not a TTY)\n", .{}) catch {};
         std.process.exit(1);
     }
@@ -266,7 +269,7 @@ pub fn runClear(
         stdout.print("\nAborted.\n", .{}) catch {};
         return;
     }
-    const answer = std.mem.trimRight(u8, input_buf[0..n], "\r\n \t");
+    const answer = compat_io.trimRight(u8, input_buf[0..n], "\r\n \t");
     if (answer.len == 1 and (answer[0] == 'y' or answer[0] == 'Y')) {
         // Delete from BOTH locations.
         var deleted: u32 = 0;
@@ -312,7 +315,7 @@ fn pickActiveLogDir(sys_dir: []const u8, user_dir: ?[]const u8) []const u8 {
 fn getCurrentLogMtime(dir: []const u8) ?i128 {
     var path_buf: [280]u8 = undefined;
     const path = std.fmt.bufPrint(&path_buf, "{s}/padctl.log", .{dir}) catch return null;
-    const f = std.fs.openFileAbsolute(path, .{}) catch return null;
+    const f = fs.openFileAbsolute(path, .{}) catch return null;
     defer f.close();
     const st = f.stat() catch return null;
     return st.mtime;
@@ -342,7 +345,7 @@ pub fn runExport(
     };
 
     // Compute cutoff timestamp.
-    const now_secs = @as(u64, @intCast(std.time.timestamp()));
+    const now_secs = @as(u64, @intCast(compat_io.timestamp()));
     const cutoff_secs = if (now_secs > period_secs) now_secs - period_secs else 0;
     var cutoff_buf: [23]u8 = undefined;
     const cutoff = formatTimestamp(&cutoff_buf, cutoff_secs);
@@ -356,9 +359,9 @@ pub fn runExport(
     // Open output: file or stdout. Supports both relative and absolute paths.
     if (output_path) |op| {
         var f = (if (op.len > 0 and op[0] == '/')
-            std.fs.createFileAbsolute(op, .{ .truncate = true })
+            fs.createFileAbsolute(op, .{ .truncate = true })
         else
-            std.fs.cwd().createFile(op, .{ .truncate = true })) catch |err| {
+            fs.cwd().createFile(op, .{ .truncate = true })) catch |err| {
             stderr.print("error: cannot create '{s}': {}\n", .{ op, err }) catch {};
             std.process.exit(1);
         };
@@ -381,7 +384,7 @@ fn exportToFd(log_dir: []const u8, cutoff: []const u8, fd: std.posix.fd_t) !void
         pub fn writeAll(self: @This(), data: []const u8) !void {
             var written: usize = 0;
             while (written < data.len) {
-                written += std.posix.write(self.fd, data[written..]) catch return error.BrokenPipe;
+                written += compat_io.writeFd(self.fd, data[written..]) catch return error.BrokenPipe;
             }
         }
     };
@@ -450,7 +453,7 @@ pub fn linePassesFilter(line: []const u8, cutoff: []const u8) bool {
 /// Read a log file line-by-line, writing lines that pass the timestamp filter
 /// to the given writer. The cutoff is an ISO 8601 timestamp string.
 pub fn filterLogFile(path: []const u8, cutoff: []const u8, writer: anytype) !void {
-    const f = std.fs.openFileAbsolute(path, .{}) catch return;
+    const f = fs.openFileAbsolute(path, .{}) catch return;
     defer f.close();
 
     var buf: [4096]u8 = undefined;
@@ -573,7 +576,7 @@ const FileInfo = struct {
 /// for the last timestamp (large enough for HID frame hex dump lines).
 /// Returns null if the file doesn't exist.
 fn scanFile(path: []const u8) ?FileInfo {
-    const f = std.fs.openFileAbsolute(path, .{}) catch return null;
+    const f = fs.openFileAbsolute(path, .{}) catch return null;
     defer f.close();
     const stat = f.stat() catch return null;
 
@@ -861,7 +864,7 @@ test "dump: pickActiveLogDir picks the dir with the newer padctl.log mtime" {
     const user_log_path = try std.fmt.allocPrint(allocator, "{s}/padctl.log", .{user_path});
     defer allocator.free(user_log_path);
     {
-        var f = try std.fs.openFileAbsolute(user_log_path, .{ .mode = .read_write });
+        var f = try fs.openFileAbsolute(user_log_path, .{ .mode = .read_write });
         defer f.close();
         const past_ns: i128 = 1_700_000_000 * std.time.ns_per_s;
         const ts = std.posix.timespec{ .sec = @intCast(@divTrunc(past_ns, std.time.ns_per_s)), .nsec = @intCast(@mod(past_ns, std.time.ns_per_s)) };
@@ -976,7 +979,7 @@ test "dump: filterLogFile filters by period" {
     defer allocator.free(log_path);
 
     var output_buf: [4096]u8 = undefined;
-    var output = std.io.fixedBufferStream(&output_buf);
+    var output = compat_io.fixedBufferStream(&output_buf);
 
     // Cutoff at 14:00 — should include the last two lines.
     try filterLogFile(log_path, "2026-04-13T14:00:00.000", output.writer());

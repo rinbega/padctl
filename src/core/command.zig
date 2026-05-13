@@ -19,7 +19,7 @@ pub fn fillTemplate(
     template: []const u8,
     params: []const Param,
 ) ![]u8 {
-    var out = std.ArrayList(u8){};
+    var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
 
     var it = std.mem.tokenizeScalar(u8, template, ' ');

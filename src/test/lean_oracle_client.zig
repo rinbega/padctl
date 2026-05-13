@@ -1,4 +1,6 @@
 // lean_oracle_client.zig — Lean subprocess oracle for DRT.
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 //
 // Spawns the Lean oracle in --interactive mode and queries it via
 // stdin/stdout pipes.  Falls back gracefully if the binary is absent.
@@ -22,16 +24,16 @@ pub const FieldResult = struct {
 const ORACLE_PATH = "formal/lean/.lake/build/bin/oracle";
 
 pub const LeanOracle = struct {
-    process: std.process.Child,
+    process: compat_process.Child,
     // Persistent read buffer for stdout reader.
     read_buf: [4096]u8 = undefined,
 
     pub fn init() !LeanOracle {
         // Check binary exists before spawning — fork succeeds but exec fails
         // in child, causing EPIPE on parent write instead of a clean error.
-        std.fs.cwd().access(ORACLE_PATH, .{}) catch return error.FileNotFound;
+        fs.cwd().access(ORACLE_PATH, .{}) catch return error.FileNotFound;
 
-        var child = std.process.Child.init(
+        var child = compat_process.Child.init(
             &.{ ORACLE_PATH, "--interactive" },
             std.heap.page_allocator,
         );

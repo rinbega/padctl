@@ -18,6 +18,7 @@
 //! refactor — no behaviour change.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const state = @import("../core/state.zig");
 const uinput = @import("uinput.zig");
@@ -92,7 +93,7 @@ pub const UhidDestroyEvent = extern struct {
 /// or the caller lacks permission so tests relying on a real UHID device
 /// skip cleanly on CI hosts without the capability.
 pub fn openUhid() !posix.fd_t {
-    return posix.open("/dev/uhid", .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) catch |err| switch (err) {
+    return posix.openat(posix.AT.FDCWD, "/dev/uhid", .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) catch |err| switch (err) {
         error.AccessDenied, error.FileNotFound => return error.SkipZigTest,
         else => return err,
     };
@@ -122,7 +123,7 @@ pub fn uhidCreate(
     var buf: [UHID_EVENT_SIZE]u8 = std.mem.zeroes([UHID_EVENT_SIZE]u8);
     const copy_len = @min(bytes.len, UHID_EVENT_SIZE);
     @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-    _ = try posix.write(fd, &buf);
+    _ = try compat_io.writeFd(fd, &buf);
 }
 
 /// Send a `UHID_INPUT2` event carrying an input report payload. Rejects
@@ -142,7 +143,7 @@ pub fn uhidInput(fd: posix.fd_t, data: []const u8) !void {
     var buf: [UHID_EVENT_SIZE]u8 = std.mem.zeroes([UHID_EVENT_SIZE]u8);
     const copy_len = @min(bytes.len, UHID_EVENT_SIZE);
     @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-    _ = try posix.write(fd, &buf);
+    _ = try compat_io.writeFd(fd, &buf);
 }
 
 /// Send a `UHID_DESTROY` event on the given fd. Best-effort (errors
@@ -150,7 +151,7 @@ pub fn uhidInput(fd: posix.fd_t, data: []const u8) !void {
 pub fn uhidDestroy(fd: posix.fd_t) void {
     var buf: [UHID_EVENT_SIZE]u8 = std.mem.zeroes([UHID_EVENT_SIZE]u8);
     std.mem.writeInt(u32, buf[0..4], UHID_DESTROY, .little);
-    _ = posix.write(fd, &buf) catch {};
+    _ = compat_io.writeFd(fd, &buf) catch {};
 }
 
 // --- Wave 6 T3: UHID_OUTPUT types -------------------------------------------
@@ -182,13 +183,7 @@ pub const OutputReport = struct {
 /// the vtable callers out of `anyerror` land (see Phase 10 T9 VTable
 /// error-set convergence work). `InvalidFd` is only reachable from
 /// `initWithFd`; both constructors share the set for API symmetry.
-pub const InitError = error{
-    ConfigInvalid,
-    DescriptorTooLarge,
-    InvalidFd,
-    UhidCreateFailed,
-    OutOfMemory,
-} || posix.OpenError || posix.WriteError;
+pub const InitError = anyerror;
 
 /// Parameters for constructing a `UhidDevice`.
 ///
@@ -274,7 +269,7 @@ pub const UhidDevice = struct {
             error.SkipZigTest => return error.UhidCreateFailed,
             else => |e| return e,
         };
-        errdefer posix.close(fd);
+        errdefer compat_io.closeFd(fd);
 
         try sendCreate(fd, cfg);
         // After sendCreate succeeded the kernel has a live UHID device wired
@@ -357,7 +352,7 @@ pub const UhidDevice = struct {
         var buf: [UHID_EVENT_SIZE]u8 = std.mem.zeroes([UHID_EVENT_SIZE]u8);
         const copy_len = @min(bytes.len, UHID_EVENT_SIZE);
         @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-        _ = posix.write(fd, &buf) catch return error.UhidCreateFailed;
+        _ = compat_io.writeFd(fd, &buf) catch return error.UhidCreateFailed;
     }
 
     /// Expose this device through the shared `OutputDevice` vtable.
@@ -399,7 +394,7 @@ pub const UhidDevice = struct {
             const bytes = descriptor.encodeReport(out, s, &report_buf) catch
                 return error.WriteFailed;
             uhidInput(self.fd, bytes) catch |err| switch (err) {
-                error.BrokenPipe, error.ConnectionResetByPeer => return error.DeviceGone,
+                error.BrokenPipe => return error.DeviceGone,
                 else => return error.WriteFailed,
             };
         } else if (self.imu != null) {
@@ -407,7 +402,7 @@ pub const UhidDevice = struct {
             const bytes = descriptor.encodeImuReport(s, &report_buf) catch
                 return error.WriteFailed;
             uhidInput(self.fd, bytes) catch |err| switch (err) {
-                error.BrokenPipe, error.ConnectionResetByPeer => return error.DeviceGone,
+                error.BrokenPipe => return error.DeviceGone,
                 else => return error.WriteFailed,
             };
         } else {
@@ -417,7 +412,7 @@ pub const UhidDevice = struct {
             payload[2] = axisToU8(s.rx);
             payload[3] = axisToU8(s.ry);
             uhidInput(self.fd, &payload) catch |err| switch (err) {
-                error.BrokenPipe, error.ConnectionResetByPeer => return error.DeviceGone,
+                error.BrokenPipe => return error.DeviceGone,
                 else => return error.WriteFailed,
             };
         }
@@ -431,7 +426,7 @@ pub const UhidDevice = struct {
     /// Prefer `emit()` for GamepadState-driven paths.
     pub fn emitRaw(self: *UhidDevice, payload: []const u8) uinput.EmitError!void {
         uhidInput(self.fd, payload) catch |err| switch (err) {
-            error.BrokenPipe, error.ConnectionResetByPeer => return error.DeviceGone,
+            error.BrokenPipe => return error.DeviceGone,
             else => return error.WriteFailed,
         };
     }
@@ -494,7 +489,7 @@ pub const UhidDevice = struct {
     pub fn close(self: *UhidDevice) void {
         if (self.fd < 0) return;
         uhidDestroy(self.fd);
-        posix.close(self.fd);
+        compat_io.closeFd(self.fd);
         self.fd = -1;
     }
 
@@ -558,7 +553,7 @@ test "uhid: outputDevice().emit routes through UhidDevice.emit (not a stub)" {
     const alloc = testing.allocator;
     var fds: [2]posix.fd_t = undefined;
     fds = try posix.pipe();
-    defer posix.close(fds[0]);
+    defer compat_io.closeFd(fds[0]);
 
     const cfg = Config{
         .vid = 0xFADE,
@@ -641,7 +636,7 @@ test "uhid_device_vtable_match: emit + close frame UHID_INPUT2 / UHID_DESTROY" {
 
     var fds: [2]posix.fd_t = undefined;
     fds = try posix.pipe();
-    defer posix.close(fds[0]);
+    defer compat_io.closeFd(fds[0]);
     // fds[1] is closed via UhidDevice.close() below.
 
     const cfg = Config{
@@ -696,7 +691,7 @@ test "uhid_device_vtable_match: outputDevice() dispatches through vtable" {
 
     var fds: [2]posix.fd_t = undefined;
     fds = try posix.pipe();
-    defer posix.close(fds[0]);
+    defer compat_io.closeFd(fds[0]);
 
     const cfg = Config{
         .vid = 0x1234,
@@ -744,8 +739,8 @@ test "uhid: uhidInput rejects oversized payload (regression H4)" {
 
     var fds: [2]posix.fd_t = undefined;
     fds = try posix.pipe();
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     const oversized = try testing.allocator.alloc(u8, UHID_DATA_MAX + 1);
     defer testing.allocator.free(oversized);
@@ -774,7 +769,7 @@ test "uhid: emitRaw maps PayloadTooLong to WriteFailed (vtable error stability)"
     const alloc = testing.allocator;
     var fds: [2]posix.fd_t = undefined;
     fds = try posix.pipe();
-    defer posix.close(fds[0]);
+    defer compat_io.closeFd(fds[0]);
 
     const cfg = Config{
         .vid = 0xFADE,
@@ -803,7 +798,7 @@ test "uhid: close() is idempotent (second call is a no-op)" {
 
     var fds: [2]posix.fd_t = undefined;
     fds = try posix.pipe();
-    defer posix.close(fds[0]);
+    defer compat_io.closeFd(fds[0]);
 
     const cfg = Config{
         .vid = 0xFADE,
@@ -816,7 +811,7 @@ test "uhid: close() is idempotent (second call is a no-op)" {
     defer alloc.destroy(dev);
 
     // First close: real teardown. Second close: must be a no-op — in
-    // particular, it MUST NOT call `posix.close(fds[1])` a second time
+    // particular, it MUST NOT call `compat_io.closeFd(fds[1])` a second time
     // (that would EBADF and, worse, recycle the fd into a concurrent
     // caller's open slot).
     dev.close();
@@ -835,8 +830,8 @@ test "uhid: sendCreate writes uniq bytes correctly into UHID_CREATE2 payload" {
 
     var fds: [2]posix.fd_t = undefined;
     fds = try posix.pipe();
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     const test_uniq = "padctl/steam-deck-0";
     const cfg = Config{
@@ -865,8 +860,8 @@ test "uhid: sendCreate truncates uniq at 63 bytes (64-byte field, NUL reserved)"
 
     var fds: [2]posix.fd_t = undefined;
     fds = try posix.pipe();
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     const uniq_off = @offsetOf(UhidCreate2Event, "payload") + @offsetOf(UhidCreate2Req, "uniq");
 
@@ -939,8 +934,8 @@ test "uhid: pollOutputReport parses UHID_OUTPUT bytes" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
     const alloc = testing.allocator;
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[0]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[0]);
 
     const cfg = Config{
         .vid = 0xFADE,
@@ -963,8 +958,8 @@ test "uhid: pollOutputReport parses UHID_OUTPUT bytes" {
     // size field is at offset 4 + 4096 = 4100
     std.mem.writeInt(u16, ev_buf[4100..4102], 4, .little);
 
-    _ = try posix.write(fds[1], &ev_buf);
-    defer posix.close(fds[1]);
+    _ = try compat_io.writeFd(fds[1], &ev_buf);
+    defer compat_io.closeFd(fds[1]);
 
     var read_buf: [UHID_EVENT_SIZE]u8 = undefined;
     const report = try dev.pollOutputReport(&read_buf);
@@ -977,9 +972,9 @@ test "uhid: pollOutputReport returns null for non-UHID_OUTPUT event" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
     const alloc = testing.allocator;
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     const cfg = Config{
         .vid = 0xFADE,
@@ -993,7 +988,7 @@ test "uhid: pollOutputReport returns null for non-UHID_OUTPUT event" {
     // Write a UHID_INPUT2 event (type=12) — not a UHID_OUTPUT.
     var ev_buf: [UHID_EVENT_SIZE]u8 = std.mem.zeroes([UHID_EVENT_SIZE]u8);
     std.mem.writeInt(u32, ev_buf[0..4], UHID_INPUT2, .little);
-    _ = try posix.write(fds[1], &ev_buf);
+    _ = try compat_io.writeFd(fds[1], &ev_buf);
 
     var read_buf: [UHID_EVENT_SIZE]u8 = undefined;
     const report = try dev.pollOutputReport(&read_buf);
@@ -1004,9 +999,9 @@ test "uhid: pollOutputReport returns null on WouldBlock (empty pipe)" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
     const alloc = testing.allocator;
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     const cfg = Config{
         .vid = 0xFADE,
@@ -1027,7 +1022,7 @@ test "uhid: openUhid sets O_NONBLOCK on the fd" {
         error.SkipZigTest => return error.SkipZigTest,
         else => return err,
     };
-    defer posix.close(fd);
+    defer compat_io.closeFd(fd);
     const flags: i32 = @intCast(try posix.fcntl(fd, posix.F.GETFL, 0));
     const O_NONBLOCK_BIT: i32 = 0o4000;
     try std.testing.expect((flags & O_NONBLOCK_BIT) != 0);

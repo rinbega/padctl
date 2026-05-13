@@ -117,7 +117,7 @@ test "E2E docgen: dualsense output contains required sections" {
     const parsed = try device_mod.parseFile(allocator, "devices/sony/dualsense.toml");
     defer parsed.deinit();
 
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
     try docgen_mod.generateDevicePage(&parsed.value, "sony", buf.writer(allocator));
 
@@ -145,7 +145,7 @@ test "E2E docgen: vader5 output contains required sections" {
     const parsed = try device_mod.parseFile(allocator, "devices/flydigi/vader5.toml");
     defer parsed.deinit();
 
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
     try docgen_mod.generateDevicePage(&parsed.value, "flydigi", buf.writer(allocator));
 

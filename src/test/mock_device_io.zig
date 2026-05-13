@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const DeviceIO = @import("../io/device_io.zig").DeviceIO;
 
@@ -42,7 +43,7 @@ pub const MockDeviceIO = struct {
     pub fn deinit(self: *MockDeviceIO) void {
         self.write_log.deinit(self.allocator);
         self.feature_report_log.deinit(self.allocator);
-        posix.close(self.pipe_r);
+        compat_io.closeFd(self.pipe_r);
         self.closeWriteEnd();
     }
 
@@ -55,18 +56,18 @@ pub const MockDeviceIO = struct {
     /// (`BADF => unreachable` in Zig stdlib).
     pub fn closeWriteEnd(self: *MockDeviceIO) void {
         const fd = @atomicRmw(posix.fd_t, &self.pipe_w, .Xchg, -1, .acq_rel);
-        if (fd >= 0) posix.close(fd);
+        if (fd >= 0) compat_io.closeFd(fd);
     }
 
     /// Signal the pipe_r side as readable (triggers ppoll).
     pub fn signal(self: *MockDeviceIO) !void {
-        _ = try posix.write(self.pipe_w, &[_]u8{1});
+        _ = try compat_io.writeFd(self.pipe_w, &[_]u8{1});
     }
 
     /// Cause the next read to return Disconnected.
     pub fn injectDisconnect(self: *MockDeviceIO) !void {
         self.disconnected = true;
-        _ = try posix.write(self.pipe_w, &[_]u8{1});
+        _ = try compat_io.writeFd(self.pipe_w, &[_]u8{1});
     }
 
     pub fn deviceIO(self: *MockDeviceIO) DeviceIO {

@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const socket_client = @import("socket_client.zig");
 const mapping_discovery = @import("../config/mapping_discovery.zig");
@@ -8,12 +9,12 @@ pub fn run(name: []const u8, device_id: ?[]const u8, socket_path: []const u8, wr
         err_writer.writeAll("error: cannot connect to padctl daemon\n") catch {};
         return 1;
     };
-    defer posix.close(fd);
+    defer compat_io.closeFd(fd);
 
     // Resolve mapping path client-side so the user's ~/.config/padctl/mappings/
     // takes priority over /etc/padctl/mappings/. Send the full path to the daemon
     // which accepts both names and absolute paths.
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
     const resolved = mapping_discovery.findMapping(allocator, name) catch null;
@@ -46,6 +47,6 @@ pub fn run(name: []const u8, device_id: ?[]const u8, socket_path: []const u8, wr
 const testing = std.testing;
 
 test "run: connection failure returns 1" {
-    const rc = run("fps", null, "/tmp/padctl-nonexistent-test.sock", std.io.null_writer, std.io.null_writer);
+    const rc = run("fps", null, "/tmp/padctl-nonexistent-test.sock", compat_io.null_writer, compat_io.null_writer);
     try testing.expectEqual(@as(u8, 1), rc);
 }

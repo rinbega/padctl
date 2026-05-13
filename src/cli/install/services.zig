@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const plan_mod = @import("plan.zig");
 const InstallPlan = plan_mod.InstallPlan;
 const SystemctlUserPlan = plan_mod.SystemctlUserPlan;
@@ -147,15 +149,15 @@ pub fn updateLegacyAt(
 ) void {
     const svc_path = std.fmt.allocPrint(allocator, "{s}/padctl.service", .{base_dir}) catch return;
     defer allocator.free(svc_path);
-    if (std.fs.accessAbsolute(svc_path, .{})) {
+    if (fs.accessAbsolute(svc_path, .{})) {
         const content = generateSystemServiceContent(allocator, prefix) catch return;
         defer allocator.free(content);
-        if (std.fs.createFileAbsolute(svc_path, .{ .truncate = true })) |f| {
+        if (fs.createFileAbsolute(svc_path, .{ .truncate = true })) |f| {
             defer f.close();
             f.writeAll(content) catch return;
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, svc_path) catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, " (legacy update)\n") catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, svc_path) catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, " (legacy update)\n") catch {};
         } else |_| {}
     } else |_| {}
 
@@ -167,13 +169,13 @@ pub fn updateLegacyAt(
     defer allocator.free(dropin_dir);
     const dropin_path = std.fmt.allocPrint(allocator, "{s}/immutable.conf", .{dropin_dir}) catch return;
     defer allocator.free(dropin_path);
-    if (std.fs.accessAbsolute(dropin_path, .{})) {
-        if (std.fs.createFileAbsolute(dropin_path, .{ .truncate = true })) |f| {
+    if (fs.accessAbsolute(dropin_path, .{})) {
+        if (fs.createFileAbsolute(dropin_path, .{ .truncate = true })) |f| {
             defer f.close();
             f.writeAll(immutable_dropin_content) catch return;
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, dropin_path) catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, " (legacy update)\n") catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, dropin_path) catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, " (legacy update)\n") catch {};
         } else |_| {}
     } else |_| {}
 }
@@ -197,7 +199,7 @@ pub fn buildSystemctlUserArgv(
 ) !?[][]const u8 {
     if (plan.mode == .skip) return null;
 
-    var argv = std.ArrayList([]const u8){};
+    var argv = std.ArrayList([]const u8).empty;
     errdefer argv.deinit(allocator);
 
     if (plan.mode == .sudo_hop) {
@@ -218,8 +220,8 @@ pub fn buildSystemctlUserArgv(
 
 pub fn currentPlanFromEnv() SystemctlUserPlan {
     const uid = std.os.linux.getuid();
-    const sudo_user = std.posix.getenv("SUDO_USER");
-    const sudo_uid = std.posix.getenv("SUDO_UID");
+    const sudo_user = compat_io.getenv("SUDO_USER");
+    const sudo_uid = compat_io.getenv("SUDO_UID");
     return planSystemctlUser(uid, sudo_user, sudo_uid);
 }
 
@@ -326,9 +328,9 @@ pub fn installBinaries(
     const bin_padctl = try std.fmt.allocPrint(allocator, "{s}/padctl", .{plan.bin_dir});
     defer allocator.free(bin_padctl);
     try atomicInstallBinary(allocator, self_path, bin_padctl);
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, bin_padctl) catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, bin_padctl) catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
 
     for ([_][]const u8{ "padctl-capture", "padctl-debug" }) |name| {
         const src = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ self_dir, name });
@@ -336,9 +338,9 @@ pub fn installBinaries(
         const dst = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ plan.bin_dir, name });
         defer allocator.free(dst);
         atomicInstallBinary(allocator, src, dst) catch continue;
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, dst) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, dst) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
     }
 }
 
@@ -351,13 +353,13 @@ pub fn installServiceFiles(allocator: std.mem.Allocator, plan: *const InstallPla
     const service_content = try generateServiceContent(allocator, plan.prefix);
     defer allocator.free(service_content);
     {
-        var f = try std.fs.createFileAbsolute(service_path, .{ .truncate = true });
+        var f = try fs.createFileAbsolute(service_path, .{ .truncate = true });
         defer f.close();
         try f.writeAll(service_content);
     }
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, service_path) catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, service_path) catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
 
     if (plan.effective_immutable) {
         const dropin_dir = try std.fmt.allocPrint(allocator, "{s}/padctl.service.d", .{plan.service_dir});
@@ -366,13 +368,13 @@ pub fn installServiceFiles(allocator: std.mem.Allocator, plan: *const InstallPla
         const dropin_path = try std.fmt.allocPrint(allocator, "{s}/immutable.conf", .{dropin_dir});
         defer allocator.free(dropin_path);
         {
-            var f = try std.fs.createFileAbsolute(dropin_path, .{ .truncate = true });
+            var f = try fs.createFileAbsolute(dropin_path, .{ .truncate = true });
             defer f.close();
             try f.writeAll(immutable_dropin_content);
         }
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, dropin_path) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, dropin_path) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
     }
 
     // Refresh any legacy system service drop-in if it exists, regardless
@@ -388,20 +390,20 @@ pub fn installReconnectScript(allocator: std.mem.Allocator, plan: *const Install
     const reconnect_path = try std.fmt.allocPrint(allocator, "{s}/padctl-reconnect", .{plan.bin_dir});
     defer allocator.free(reconnect_path);
     {
-        var f = try std.fs.createFileAbsolute(reconnect_path, .{ .truncate = true });
+        var f = try fs.createFileAbsolute(reconnect_path, .{ .truncate = true });
         defer f.close();
         try f.writeAll(reconnect_script);
     }
-    std.posix.fchmodat(std.fs.cwd().fd, reconnect_path, 0o755, 0) catch {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "warning: could not chmod padctl-reconnect\n") catch {};
+    compat_io.fchmodat(fs.cwd().fd, reconnect_path, 0o755, 0) catch {
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "warning: could not chmod padctl-reconnect\n") catch {};
     };
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, reconnect_path) catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, reconnect_path) catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
 }
 
 pub fn runSystemctlPhase(plan: *const InstallPlan) void {
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "\nReloading system daemons...\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\nReloading system daemons...\n") catch {};
     runCmd(&.{ "udevadm", "control", "--reload-rules" });
     runCmd(&.{ "udevadm", "trigger" });
 

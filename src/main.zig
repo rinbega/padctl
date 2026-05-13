@@ -1,4 +1,7 @@
 const std = @import("std");
+const compat_process = @import("compat_process");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const padctl_log = @import("log.zig");
 
 pub const std_options: std.Options = .{
@@ -6,15 +9,8 @@ pub const std_options: std.Options = .{
     .logFn = padctl_log.logFn,
 };
 
-fn stdoutWrite(_: void, data: []const u8) error{}!usize {
-    return std.posix.write(std.posix.STDOUT_FILENO, data) catch data.len;
-}
-const stdout_writer: std.io.GenericWriter(void, error{}, stdoutWrite) = .{ .context = {} };
-
-fn stderrWrite(_: void, data: []const u8) error{}!usize {
-    return std.posix.write(std.posix.STDERR_FILENO, data) catch data.len;
-}
-const stderr_writer: std.io.GenericWriter(void, error{}, stderrWrite) = .{ .context = {} };
+const stdout_writer: compat_io.FdWriter = .{ .fd = std.posix.STDOUT_FILENO };
+const stderr_writer: compat_io.FdWriter = .{ .fd = std.posix.STDERR_FILENO };
 
 pub const tools = struct {
     pub const validate = @import("tools/validate.zig");
@@ -181,7 +177,7 @@ const Cli = struct {
     config_path: ?[]const u8 = null,
     config_dir: ?[]const u8 = null,
     mapping_path: ?[]const u8 = null,
-    validate_files: std.ArrayList([]const u8) = .{},
+    validate_files: std.ArrayList([]const u8) = .empty,
     doc_gen: bool = false,
     doc_gen_output: []const u8 = "docs/src/devices",
     install_opts: ?cli.install.InstallOptions = null,
@@ -217,7 +213,7 @@ const ConfigCmd = union(enum) {
 };
 
 fn parseArgs(allocator: std.mem.Allocator) !Cli {
-    var args = try std.process.argsWithAllocator(allocator);
+    var args = try compat_process.argsWithAllocator(allocator);
     defer args.deinit();
     _ = args.next(); // skip argv[0]
 
@@ -233,12 +229,12 @@ fn parseArgs(allocator: std.mem.Allocator) !Cli {
             printHelp();
             std.process.exit(0);
         } else if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-V")) {
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "padctl " ++ VERSION ++ "\n") catch 0;
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "padctl " ++ VERSION ++ "\n") catch 0;
             std.process.exit(0);
         } else if (std.mem.eql(u8, arg, "install")) {
             var opts = cli.install.InstallOptions{};
             // Not deferred — items must survive into run()/uninstall(); process exits after.
-            var mapping_list = std.ArrayList([]const u8){};
+            var mapping_list = std.ArrayList([]const u8).empty;
             while (args.next()) |iarg| {
                 if (std.mem.eql(u8, iarg, "--help") or std.mem.eql(u8, iarg, "-h")) {
                     printHelp();
@@ -275,7 +271,7 @@ fn parseArgs(allocator: std.mem.Allocator) !Cli {
         } else if (std.mem.eql(u8, arg, "uninstall")) {
             var opts = cli.install.InstallOptions{};
             // Not deferred — items must survive into uninstall(); process exits after.
-            var mapping_list = std.ArrayList([]const u8){};
+            var mapping_list = std.ArrayList([]const u8).empty;
             while (args.next()) |iarg| {
                 if (std.mem.eql(u8, iarg, "--help") or std.mem.eql(u8, iarg, "-h")) {
                     printHelp();
@@ -569,19 +565,19 @@ fn printHelp() void {
         \\  --version, -V       Show version
         \\
     ;
-    _ = std.posix.write(std.posix.STDOUT_FILENO, help) catch 0;
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, help) catch 0;
 }
 
 fn writePidFile(path: []const u8) void {
     var buf: [32]u8 = undefined;
     const s = std.fmt.bufPrint(&buf, "{d}\n", .{std.os.linux.getpid()}) catch return;
-    var f = std.fs.createFileAbsolute(path, .{ .truncate = true }) catch return;
+    var f = fs.createFileAbsolute(path, .{ .truncate = true }) catch return;
     defer f.close();
     _ = f.writeAll(s) catch {};
 }
 
 fn deletePidFile(path: []const u8) void {
-    std.fs.deleteFileAbsolute(path) catch {};
+    fs.deleteFileAbsolute(path) catch {};
 }
 
 fn runFromDir(allocator: std.mem.Allocator, dir_path: []const u8, pid_file: ?[]const u8) void {
@@ -633,8 +629,11 @@ fn runFromDirs(allocator: std.mem.Allocator, dirs: []const []const u8, pid_file:
     sup.serveMulti(dirs);
 }
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+pub fn main(init_data: std.process.Init) !void {
+    fs.init(init_data.io);
+    compat_process.init(init_data);
+
+    var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -783,7 +782,7 @@ pub fn main() !void {
             if (makeTempDir(allocator)) |tmp_dir| {
                 defer {
                     // Best-effort cleanup of the temp dir tree.
-                    std.fs.deleteTreeAbsolute(tmp_dir) catch {};
+                    fs.deleteTreeAbsolute(tmp_dir) catch {};
                     allocator.free(tmp_dir);
                 }
                 // Seed tmp_dir with the existing system config (if any)
@@ -832,7 +831,7 @@ pub fn main() !void {
         var ipc_ok = false;
         const ipc_cmd: []const u8 = if (enable) "DUMP ON\n" else "DUMP OFF\n";
         if (cli.socket_client.connectToSocket(parsed.socket_path)) |sock_fd| {
-            defer std.posix.close(sock_fd);
+            defer compat_io.closeFd(sock_fd);
             var resp_buf: [64]u8 = undefined;
             if (cli.socket_client.sendCommand(sock_fd, ipc_cmd, &resp_buf)) |resp| {
                 _ = stdout_writer.write(resp) catch {};
@@ -966,8 +965,8 @@ pub fn main() !void {
                 }
             }
             if (errors.len == 0) {
-                _ = std.posix.write(std.posix.STDOUT_FILENO, path) catch 0;
-                _ = std.posix.write(std.posix.STDOUT_FILENO, ": OK\n") catch 0;
+                _ = compat_io.writeFd(std.posix.STDOUT_FILENO, path) catch 0;
+                _ = compat_io.writeFd(std.posix.STDOUT_FILENO, ": OK\n") catch 0;
             }
         }
         if (any_parse_fail) std.process.exit(2);
@@ -1146,7 +1145,7 @@ fn resolveDefaultMapping(allocator: std.mem.Allocator, socket_path: []const u8, 
         err_writer.writeAll("error: cannot connect to daemon (is padctl running?)\n") catch {};
         std.process.exit(1);
     };
-    defer std.posix.close(fd);
+    defer compat_io.closeFd(fd);
     var resp_buf: [4096]u8 = undefined;
     const resp = socket_client.sendCommand(fd, "STATUS\n", &resp_buf) catch {
         err_writer.writeAll("error: daemon did not respond to STATUS query\n") catch {};
@@ -1176,7 +1175,7 @@ fn saveToUserConfig(allocator: std.mem.Allocator, mapping_name: []const u8, sock
     const paths = @import("config/paths.zig");
 
     const fd = socket_client.connectToSocket(socket_path) catch return;
-    defer std.posix.close(fd);
+    defer compat_io.closeFd(fd);
     var resp_buf: [4096]u8 = undefined;
     const resp = socket_client.sendCommand(fd, "STATUS\n", &resp_buf) catch return;
     const device_name = parseDeviceFromStatus(resp) orelse return;
@@ -1185,7 +1184,7 @@ fn saveToUserConfig(allocator: std.mem.Allocator, mapping_name: []const u8, sock
     defer allocator.free(user_dir);
 
     // Ensure dir exists.
-    std.fs.makeDirAbsolute(user_dir) catch |e| switch (e) {
+    fs.makeDirAbsolute(user_dir) catch |e| switch (e) {
         error.PathAlreadyExists => {},
         else => return,
     };
@@ -1245,7 +1244,7 @@ fn persistToSystemConfig(allocator: std.mem.Allocator, mapping_name: []const u8,
         const user_config = std.fmt.allocPrint(allocator, "{s}/config.toml", .{d}) catch null;
         defer if (user_config) |p| allocator.free(p);
         if (user_config) |src| {
-            if (std.fs.accessAbsolute(src, .{})) |_| {
+            if (fs.accessAbsolute(src, .{})) |_| {
                 if (!runSudoCopy(src, "/etc/padctl/config.toml", err_writer)) ok = false;
             } else |_| {
                 err_writer.writeAll("warning: no user config.toml to copy\n") catch {};
@@ -1267,9 +1266,9 @@ fn persistToSystemConfig(allocator: std.mem.Allocator, mapping_name: []const u8,
 /// temp dir with the current system config before calling
 /// writeDiagnosticsConfig so device bindings survive the round-trip.
 fn copyFileBestEffort(src: []const u8, dst: []const u8) !void {
-    var sf = try std.fs.openFileAbsolute(src, .{});
+    var sf = try fs.openFileAbsolute(src, .{});
     defer sf.close();
-    var df = try std.fs.createFileAbsolute(dst, .{ .truncate = true });
+    var df = try fs.createFileAbsolute(dst, .{ .truncate = true });
     defer df.close();
     var buf: [8192]u8 = undefined;
     while (true) {
@@ -1281,7 +1280,7 @@ fn copyFileBestEffort(src: []const u8, dst: []const u8) !void {
 
 fn runSudoCopy(src: []const u8, dst: []const u8, err_writer: anytype) bool {
     const argv = [_][]const u8{ "sudo", "cp", src, dst };
-    var child = std.process.Child.init(&argv, std.heap.page_allocator);
+    var child = compat_process.Child.init(&argv, std.heap.page_allocator);
     child.stdin_behavior = .Inherit;
     child.stdout_behavior = .Inherit;
     child.stderr_behavior = .Inherit;
@@ -1308,7 +1307,7 @@ fn runSudoCopy(src: []const u8, dst: []const u8, err_writer: anytype) bool {
 
 fn runSudoMkdir(dir: []const u8, err_writer: anytype) bool {
     const argv = [_][]const u8{ "sudo", "mkdir", "-p", dir };
-    var child = std.process.Child.init(&argv, std.heap.page_allocator);
+    var child = compat_process.Child.init(&argv, std.heap.page_allocator);
     child.stdin_behavior = .Inherit;
     child.stdout_behavior = .Inherit;
     child.stderr_behavior = .Inherit;
@@ -1329,14 +1328,14 @@ fn runSudoMkdir(dir: []const u8, err_writer: anytype) bool {
 /// the tree private even though the config.toml contents are non-sensitive.
 /// Caller owns and must free the returned path.
 fn makeTempDir(allocator: std.mem.Allocator) ![]u8 {
-    const tmp = std.posix.getenv("TMPDIR") orelse "/tmp";
+    const tmp = compat_io.getenv("TMPDIR") orelse "/tmp";
     var rand_bytes: [8]u8 = undefined;
     var attempts: u32 = 0;
     while (attempts < 16) : (attempts += 1) {
-        std.crypto.random.bytes(&rand_bytes);
+        compat_io.randomBytes(&rand_bytes);
         const suffix = std.mem.readInt(u64, &rand_bytes, .little);
         const path = try std.fmt.allocPrint(allocator, "{s}/padctl-dump-{x}", .{ tmp, suffix });
-        std.posix.mkdir(path, 0o700) catch |err| {
+        compat_io.mkdir(path, 0o700) catch |err| {
             allocator.free(path);
             if (err == error.PathAlreadyExists) continue;
             return err;
@@ -1629,14 +1628,14 @@ test "main: parseDeviceFromStatus + findDefaultMapping: no default_mapping retur
 }
 
 test "escapeTomlString: escapes special characters" {
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(testing.allocator);
     try escapeTomlString(buf.writer(testing.allocator), "Device \"X\"\\\nTab\there");
     try testing.expectEqualStrings("Device \\\"X\\\"\\\\\\nTab\\there", buf.items);
 }
 
 test "escapeTomlString: covers full TOML control-char set" {
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(testing.allocator);
     // \r → \r, \b (0x08) → \b, \f (0x0C) → \f, 0x01 → \u0001
     try escapeTomlString(buf.writer(testing.allocator), "\r\x08\x0C\x01");
@@ -1712,7 +1711,7 @@ test "main: known frame dispatched to output" {
         }
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
-    std.Thread.sleep(10 * std.time.ns_per_ms);
+    compat_io.sleep(10 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -1757,7 +1756,7 @@ test "main: unknown report does not call output.emit" {
         }
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
-    std.Thread.sleep(10 * std.time.ns_per_ms);
+    compat_io.sleep(10 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -1797,7 +1796,7 @@ test "main: signalfd stop — no fd leak" {
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
     // Stop immediately without any frames
-    std.Thread.sleep(5 * std.time.ns_per_ms);
+    compat_io.sleep(5 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
     // If we reach here without crash, fds are properly managed (GPA would catch leaks)
@@ -1814,13 +1813,13 @@ test "runFromDirs: startFromDirs scans all dirs, not just first" {
     const root = try tmp.dir.realpathAlloc(testing.allocator, ".");
     defer testing.allocator.free(root);
 
-    const dir1 = try std.fs.path.join(testing.allocator, &.{ root, "dir1" });
+    const dir1 = try fs.path.join(testing.allocator, &.{ root, "dir1" });
     defer testing.allocator.free(dir1);
-    try std.fs.makeDirAbsolute(dir1);
+    try fs.makeDirAbsolute(dir1);
 
-    const dir2 = try std.fs.path.join(testing.allocator, &.{ root, "dir2" });
+    const dir2 = try fs.path.join(testing.allocator, &.{ root, "dir2" });
     defer testing.allocator.free(dir2);
-    try std.fs.makeDirAbsolute(dir2);
+    try fs.makeDirAbsolute(dir2);
 
     var sup = try Supervisor.initForTest(testing.allocator);
     defer sup.deinit();

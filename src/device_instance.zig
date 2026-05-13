@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const builtin = @import("builtin");
 const posix = std.posix;
 
@@ -72,7 +73,7 @@ pub fn openDeviceWithRetry(
                 return err;
             }
             std.log.warn("open interface {d} failed ({}), retrying in {}s...", .{ iface.id, err, delays[attempt] });
-            std.Thread.sleep(delays[attempt] * std.time.ns_per_s);
+            compat_io.sleep(delays[attempt] * std.time.ns_per_s);
             attempt += 1;
             continue;
         };
@@ -389,7 +390,7 @@ pub const DeviceInstance = struct {
                     const key_codes = mapping_mod.buildAuxKeyCodes(caps, &buf);
                     aux_dev = try AuxDevice.create(key_codes, caps.needs_rel);
                     var cap_buf: [64]u8 = undefined;
-                    var cap_fbs = std.io.fixedBufferStream(&cap_buf);
+                    var cap_fbs = compat_io.fixedBufferStream(&cap_buf);
                     const cap_w = cap_fbs.writer();
                     var sep = false;
                     if (caps.needs_keyboard or out_cfg.aux != null) {
@@ -662,7 +663,7 @@ fn waitRunning(loop: *const EventLoop) !void {
     var i: usize = 0;
     while (i < 1000) : (i += 1) {
         if (@atomicLoad(bool, &loop.running, .acquire)) return;
-        std.Thread.sleep(1 * std.time.ns_per_ms);
+        compat_io.sleep(1 * std.time.ns_per_ms);
     }
     return error.Timeout;
 }
@@ -806,7 +807,7 @@ test "DeviceInstance: updateMapping sets pending_mapping and wakes run()" {
     var w: usize = 0;
     while (w < 1000) : (w += 1) {
         if (@atomicLoad(?*mapping.MappingConfig, &inst.pending_mapping, .acquire) == null) break;
-        std.Thread.sleep(1 * std.time.ns_per_ms);
+        compat_io.sleep(1 * std.time.ns_per_ms);
     }
     inst.stop();
     thread.join();
@@ -876,7 +877,7 @@ test "DeviceInstance: updateMapping updates mapping_cfg after swap" {
     var w: usize = 0;
     while (w < 1000) : (w += 1) {
         if (@atomicLoad(?*mapping.MappingConfig, &inst.pending_mapping, .acquire) == null) break;
-        std.Thread.sleep(1 * std.time.ns_per_ms);
+        compat_io.sleep(1 * std.time.ns_per_ms);
     }
     inst.stop();
     thread.join();

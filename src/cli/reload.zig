@@ -1,4 +1,7 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 
 /// Resolve PID: explicit arg → /run/padctl.pid → pgrep -x padctl
 fn resolvePid(allocator: std.mem.Allocator, explicit: ?[]const u8) !std.posix.pid_t {
@@ -16,14 +19,14 @@ fn resolvePid(allocator: std.mem.Allocator, explicit: ?[]const u8) !std.posix.pi
 }
 
 fn readPidFile(allocator: std.mem.Allocator, path: []const u8) !std.posix.pid_t {
-    const data = try std.fs.cwd().readFileAlloc(allocator, path, 64);
+    const data = try fs.cwd().readFileAlloc(allocator, path, 64);
     defer allocator.free(data);
     const trimmed = std.mem.trim(u8, data, &std.ascii.whitespace);
     return std.fmt.parseInt(std.posix.pid_t, trimmed, 10);
 }
 
 fn pgrepPadctl(allocator: std.mem.Allocator) !std.posix.pid_t {
-    const result = try std.process.Child.run(.{
+    const result = try compat_process.Child.run(.{
         .allocator = allocator,
         .argv = &.{ "pgrep", "-x", "padctl" },
     });
@@ -38,7 +41,7 @@ fn pgrepPadctl(allocator: std.mem.Allocator) !std.posix.pid_t {
 
 fn isAlive(pid: std.posix.pid_t) bool {
     // kill(pid, 0) returns error only if process doesn't exist or no permission
-    std.posix.kill(pid, 0) catch return false;
+    std.posix.kill(pid, @enumFromInt(0)) catch return false;
     return true;
 }
 
@@ -49,14 +52,14 @@ pub fn run(allocator: std.mem.Allocator, pid_arg: ?[]const u8) !void {
     };
 
     try std.posix.kill(pid, std.posix.SIG.HUP);
-    std.Thread.sleep(500 * std.time.ns_per_ms);
+    compat_io.sleep(500 * std.time.ns_per_ms);
 
     if (!isAlive(pid)) {
         std.log.err("padctl daemon (PID: {d}) exited after SIGHUP", .{pid});
         std.process.exit(1);
     }
 
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "Reloaded.\n") catch 0;
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "Reloaded.\n") catch 0;
 }
 
 // --- tests ---
@@ -68,7 +71,7 @@ test "readPidFile: parses valid pid" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(.{ .sub_path = "padctl.pid", .data = "12345\n" });
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [fs.max_path_bytes]u8 = undefined;
     const path = try tmp.dir.realpath("padctl.pid", &buf);
     const pid = try readPidFile(allocator, path);
     try testing.expectEqual(@as(std.posix.pid_t, 12345), pid);
@@ -85,7 +88,7 @@ test "readPidFile: non-numeric content returns ParseIntError" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(.{ .sub_path = "padctl.pid", .data = "notapid\n" });
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [fs.max_path_bytes]u8 = undefined;
     const path = try tmp.dir.realpath("padctl.pid", &buf);
     const result = readPidFile(allocator, path);
     try testing.expectError(error.InvalidCharacter, result);

@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 
 const mapping = @import("../config/mapping.zig");
 const mapper_mod = @import("../core/mapper.zig");
@@ -10,7 +12,7 @@ pub fn waitRunning(loop: *const EventLoop) !void {
     var i: usize = 0;
     while (i < 1000) : (i += 1) {
         if (@atomicLoad(bool, &loop.running, .acquire)) return;
-        std.Thread.sleep(1 * std.time.ns_per_ms);
+        compat_io.sleep(1 * std.time.ns_per_ms);
     }
     return error.Timeout;
 }
@@ -43,7 +45,7 @@ pub const MapperContext = struct {
 
     pub fn deinit(self: *MapperContext) void {
         self.mapper.deinit();
-        std.posix.close(self.timer_fd);
+        compat_io.closeFd(self.timer_fd);
         self.parsed.deinit();
         self.allocator.destroy(self.parsed);
     }
@@ -54,8 +56,8 @@ pub fn makeMapper(toml_str: []const u8, allocator: std.mem.Allocator) !MapperCon
     errdefer allocator.destroy(parsed);
     parsed.* = try mapping.parseString(allocator, toml_str);
     errdefer parsed.deinit();
-    const timer_fd = try std.posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
-    errdefer std.posix.close(timer_fd);
+    const timer_fd = try compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
+    errdefer compat_io.closeFd(timer_fd);
     const m = try Mapper.init(&parsed.value, timer_fd, allocator);
     return .{ .parsed = parsed, .mapper = m, .timer_fd = timer_fd, .allocator = allocator };
 }
@@ -73,13 +75,13 @@ pub const TomlPaths = struct {
 };
 
 pub fn collectTomlPaths(allocator: std.mem.Allocator) !TomlPaths {
-    var paths: std.ArrayList([]const u8) = .{};
+    var paths: std.ArrayList([]const u8) = .empty;
     errdefer {
         for (paths.items) |p| allocator.free(p);
         paths.deinit(allocator);
     }
 
-    var dir = std.fs.cwd().openDir(devices_dir, .{ .iterate = true }) catch |err| switch (err) {
+    var dir = fs.cwd().openDir(devices_dir, .{ .iterate = true }) catch |err| switch (err) {
         error.FileNotFound => return .{ .items = paths.items, .inner = paths },
         else => return err,
     };

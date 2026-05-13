@@ -4,6 +4,7 @@
 // is reversed the name pointer dangled during the UHID_DESTROY write.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const testing = std.testing;
 
@@ -88,9 +89,9 @@ test "DeviceInstance.deinit: imu_name freed after imu_dev destroyed" {
     defer parsed.deinit();
 
     // Pipe: write-end is the fake UHID fd; read-end lets us detect UHID_DESTROY.
-    const pipe_fds = try posix.pipe2(.{ .NONBLOCK = true });
+    const pipe_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
     const read_end = pipe_fds[0];
-    defer posix.close(read_end);
+    defer compat_io.closeFd(read_end);
 
     // Allocate imu_name and imu_dev struct via base_alloc to get stable pointers,
     // then hand both to RecordingAllocator for tracking.

@@ -2,6 +2,7 @@
 // from src/event_loop.zig (arch-review finding #5).
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const testing = std.testing;
 const posix = std.posix;
 
@@ -145,9 +146,9 @@ test "event_loop: FF event routed to DeviceIO.write via fillTemplate" {
     try loop.addDevice(dev);
 
     // FF wake pipe: write side signals readiness
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_toml);
@@ -185,8 +186,8 @@ test "event_loop: FF event routed to DeviceIO.write via fillTemplate" {
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
     // Signal uinput FF fd ready, then stop
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(20 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(20 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -205,9 +206,9 @@ test "event_loop: no commands.rumble — silent skip" {
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     // Config has no [commands] section
@@ -245,8 +246,8 @@ test "event_loop: no commands.rumble — silent skip" {
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(20 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(20 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -265,9 +266,9 @@ test "event_loop: config-driven FF command key — output.force_feedback.type ov
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, custom_ff_toml);
@@ -304,8 +305,8 @@ test "event_loop: config-driven FF command key — output.force_feedback.type ov
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(20 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(20 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -396,9 +397,9 @@ test "event_loop: stop frame forwarded even within 10ms throttle window" {
     try loop.addDevice(dev);
 
     // Use a real pipe; each byte written wakes one poll iteration.
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_toml);
@@ -439,11 +440,11 @@ test "event_loop: stop frame forwarded even within 10ms throttle window" {
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
     // First wakeup → play event
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(2 * std.time.ns_per_ms); // stay well inside 10ms throttle window
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(2 * std.time.ns_per_ms); // stay well inside 10ms throttle window
     // Second wakeup → stop event (must bypass throttle)
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(20 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(20 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -469,9 +470,9 @@ test "event_loop: explicit stop of one of two overlapping effects does not cut t
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_toml);
@@ -524,16 +525,16 @@ test "event_loop: explicit stop of one of two overlapping effects does not cut t
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
     // play A — scheduler arms at t+300ms
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(15 * std.time.ns_per_ms); // clear the 10ms play throttle
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(15 * std.time.ns_per_ms); // clear the 10ms play throttle
     // play B — scheduler still has A pending; next earliest deadline is
     // min(300, 15+100) = 115ms.
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(15 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(15 * std.time.ns_per_ms);
     // explicit stop B — A is still active; scheduler must NOT emit a stop.
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
     // Wait for A's 300ms auto-stop deadline to fire.
-    std.Thread.sleep(350 * std.time.ns_per_ms);
+    compat_io.sleep(350 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -561,9 +562,9 @@ test "event_loop: auto_stop=false never emits a scheduler-driven stop frame" {
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_toml_no_autostop);
@@ -604,9 +605,9 @@ test "event_loop: auto_stop=false never emits a scheduler-driven stop frame" {
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
     // Wait well past the 25ms duration to prove no auto-stop fires.
-    std.Thread.sleep(80 * std.time.ns_per_ms);
+    compat_io.sleep(80 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -628,9 +629,9 @@ test "event_loop: explicit stop before duration_ms disarms auto-stop (no double 
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_toml);
@@ -674,12 +675,12 @@ test "event_loop: explicit stop before duration_ms disarms auto-stop (no double 
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
     // First wake: play event → scheduler arms at t+200ms.
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(5 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(5 * std.time.ns_per_ms);
     // Second wake: explicit stop → scheduler disarms.
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
     // Wait well past the original 200ms to prove the timer never fires.
-    std.Thread.sleep(260 * std.time.ns_per_ms);
+    compat_io.sleep(260 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -703,9 +704,9 @@ test "event_loop: rumble auto-stop emits stop frame after duration_ms elapses" {
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_toml);
@@ -749,9 +750,9 @@ test "event_loop: rumble auto-stop emits stop frame after duration_ms elapses" {
 
     // Wake the loop so pollFf delivers the play event. The scheduler should
     // then arm rumble_stop_fd at t+25ms. No more FF events are sent.
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
     // Wait long enough for the 25ms deadline to fire plus scheduling slack.
-    std.Thread.sleep(80 * std.time.ns_per_ms);
+    compat_io.sleep(80 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -775,9 +776,9 @@ test "event_loop: play after stop within throttle window is forwarded" {
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(ff_pipe[0]);
-    defer posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_toml);
@@ -817,11 +818,11 @@ test "event_loop: play after stop within throttle window is forwarded" {
     const thread = try std.Thread.spawn(.{}, T2.run, .{&ctx});
 
     // First wakeup → stop
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(5 * std.time.ns_per_ms); // inside 10ms throttle window
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(5 * std.time.ns_per_ms); // inside 10ms throttle window
     // Second wakeup → play (must NOT be throttled because stop doesn't advance last_rumble_ns)
-    _ = try posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(20 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(20 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -859,9 +860,9 @@ test "event_loop: FF scheduler state identical with dump on vs off" {
             const dev = mock_dev.deviceIO();
             try loop.addDevice(dev);
 
-            const ff_pipe = try posix.pipe2(.{ .NONBLOCK = true });
-            defer posix.close(ff_pipe[0]);
-            defer posix.close(ff_pipe[1]);
+            const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+            defer compat_io.closeFd(ff_pipe[0]);
+            defer compat_io.closeFd(ff_pipe[1]);
             try loop.addUinputFf(ff_pipe[0]);
 
             const parsed = try device_mod.parseString(alloc, ff_toml);
@@ -891,8 +892,8 @@ test "event_loop: FF scheduler state identical with dump on vs off" {
                 }
             }.run, .{&run_ctx});
 
-            _ = try posix.write(ff_pipe[1], &[_]u8{1});
-            std.Thread.sleep(20 * std.time.ns_per_ms);
+            _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+            compat_io.sleep(20 * std.time.ns_per_ms);
             loop.stop();
             thread.join();
 

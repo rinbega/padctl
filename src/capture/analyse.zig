@@ -56,7 +56,7 @@ pub fn analyse(frames: []const Frame, allocator: std.mem.Allocator) !AnalysisRes
     const report_size: u16 = @intCast(frames[0].data.len);
 
     // magic bytes: bytes that never change across all frames
-    var magic_list: std.ArrayList(MagicByte) = .{};
+    var magic_list: std.ArrayList(MagicByte) = .empty;
     errdefer magic_list.deinit(allocator);
 
     const magic_len = @min(report_size, MAGIC_MAX_OFFSET);
@@ -96,7 +96,7 @@ pub fn analyse(frames: []const Frame, allocator: std.mem.Allocator) !AnalysisRes
         if (m.offset < report_size) axis_covered[m.offset] = true;
     }
 
-    var axes_list: std.ArrayList(AxisCandidate) = .{};
+    var axes_list: std.ArrayList(AxisCandidate) = .empty;
     errdefer axes_list.deinit(allocator);
 
     // i16le axis detection: adjacent byte pairs, joint range (skip pairs involving magic/covered bytes)
@@ -150,7 +150,7 @@ pub fn analyse(frames: []const Frame, allocator: std.mem.Allocator) !AnalysisRes
     }
 
     // button candidates: toggling bits not in axis-covered bytes
-    var button_list: std.ArrayList(ButtonCandidate) = .{};
+    var button_list: std.ArrayList(ButtonCandidate) = .empty;
     errdefer button_list.deinit(allocator);
 
     for (0..report_size) |b| {

@@ -1,5 +1,7 @@
 // TODO(v0.3.0): drop legacy migration paths after one release cycle.
+const fs = @import("compat_fs");
 const std = @import("std");
+const compat_io = @import("compat_io");
 const plan_mod = @import("plan.zig");
 const services = @import("services.zig");
 const InstallPlan = plan_mod.InstallPlan;
@@ -9,14 +11,14 @@ const promptYesNoDefaultYes = plan_mod.promptYesNoDefaultYes;
 /// Removes `path` if it is a dangling symlink (target missing). No-op if path
 /// is not a symlink or if the target is reachable. Best-effort.
 pub fn removeBrokenSymlink(path: []const u8) void {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [fs.max_path_bytes]u8 = undefined;
     // readLinkAbsolute returns error.NotLink for real files/dirs, error.FileNotFound
     // for missing paths — both mean nothing to clean up.
-    _ = std.fs.readLinkAbsolute(path, &buf) catch return;
+    _ = fs.readLinkAbsolute(path, &buf) catch return;
     // Symlink exists. accessAbsolute follows the link; FileNotFound means dangling.
-    std.fs.accessAbsolute(path, .{}) catch |err| switch (err) {
+    fs.accessAbsolute(path, .{}) catch |err| switch (err) {
         error.FileNotFound => {
-            std.fs.deleteFileAbsolute(path) catch |del_err| {
+            fs.deleteFileAbsolute(path) catch |del_err| {
                 var errbuf: [256]u8 = undefined;
                 const msg = std.fmt.bufPrint(
                     &errbuf,
@@ -33,9 +35,9 @@ pub fn removeBrokenSymlink(path: []const u8) void {
 /// Removes `path` if it is a symlink, regardless of whether the target exists.
 /// No-op if path is a real file/dir or does not exist. Best-effort.
 pub fn removeAnySymlink(path: []const u8) void {
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
-    _ = std.fs.readLinkAbsolute(path, &buf) catch return;
-    std.fs.deleteFileAbsolute(path) catch |err| {
+    var buf: [fs.max_path_bytes]u8 = undefined;
+    _ = fs.readLinkAbsolute(path, &buf) catch return;
+    fs.deleteFileAbsolute(path) catch |err| {
         var errbuf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(
             &errbuf,
@@ -52,13 +54,13 @@ pub fn removeAnySymlink(path: []const u8) void {
 /// Caller must free the returned slice.
 pub fn resolveTargetHomeFromFile(allocator: std.mem.Allocator, passwd_path: []const u8) ![]const u8 {
     if (std.os.linux.getuid() != 0) {
-        const home = std.posix.getenv("HOME") orelse return error.NoHomeDir;
+        const home = compat_io.getenv("HOME") orelse return error.NoHomeDir;
         return allocator.dupe(u8, home);
     }
-    const sudo_user = std.posix.getenv("SUDO_USER") orelse return error.CannotResolveUserHome;
+    const sudo_user = compat_io.getenv("SUDO_USER") orelse return error.CannotResolveUserHome;
     if (sudo_user.len == 0) return error.CannotResolveUserHome;
 
-    if (std.fs.cwd().readFileAlloc(allocator, passwd_path, 256 * 1024)) |contents| {
+    if (fs.cwd().readFileAlloc(allocator, passwd_path, 256 * 1024)) |contents| {
         defer allocator.free(contents);
         var lines = std.mem.splitScalar(u8, contents, '\n');
         while (lines.next()) |line| {
@@ -118,8 +120,8 @@ pub fn ensureUserXdgDirs(allocator: std.mem.Allocator, home: []const u8) !void {
     defer allocator.free(config_padctl);
     removeBrokenSymlink(config_padctl);
 
-    const sudo_uid_str = std.posix.getenv("SUDO_UID");
-    const sudo_gid_str = std.posix.getenv("SUDO_GID");
+    const sudo_uid_str = compat_io.getenv("SUDO_UID");
+    const sudo_gid_str = compat_io.getenv("SUDO_GID");
     const running_as_root = std.os.linux.getuid() == 0;
     const parsed_uid: ?std.posix.uid_t = if (running_as_root and sudo_uid_str != null)
         std.fmt.parseInt(std.posix.uid_t, sudo_uid_str.?, 10) catch null
@@ -142,14 +144,14 @@ pub fn ensureUserXdgDirs(allocator: std.mem.Allocator, home: []const u8) !void {
     for (dirs) |rel| {
         const abs = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ home, rel });
         defer allocator.free(abs);
-        std.fs.makeDirAbsolute(abs) catch |err| switch (err) {
+        fs.makeDirAbsolute(abs) catch |err| switch (err) {
             error.PathAlreadyExists => continue,
             else => return err,
         };
         if (do_chown) {
-            var d = std.fs.openDirAbsolute(abs, .{ .iterate = true }) catch continue;
+            var d = fs.openDirAbsolute(abs, .{ .iterate = true }) catch continue;
             defer d.close();
-            std.posix.fchown(d.fd, chown_uid, chown_gid) catch {};
+            compat_io.fchown(d.fd, chown_uid, chown_gid) catch {};
         }
     }
 }
@@ -161,9 +163,9 @@ pub fn ensureUserXdgDirs(allocator: std.mem.Allocator, home: []const u8) !void {
 pub fn runLegacySystemUnitMigration(plan: *const InstallPlan) !void {
     if (plan.staging_mode) return;
     const old_unit = "/etc/systemd/system/padctl.service";
-    std.fs.accessAbsolute(old_unit, .{}) catch return;
+    fs.accessAbsolute(old_unit, .{}) catch return;
 
-    _ = std.posix.write(std.posix.STDERR_FILENO,
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO,
         \\warning: legacy system service detected at /etc/systemd/system/padctl.service
         \\  padctl now runs as a user service. The legacy system unit
         \\  would race with the new per-user unit for the hidraw grab,
@@ -180,7 +182,7 @@ pub fn runLegacySystemUnitMigration(plan: *const InstallPlan) !void {
     // unit and deletes under /etc/ both need uid 0. Non-root callers get the
     // manual command list so they can finish the migration themselves.
     if (!plan.is_root) {
-        _ = std.posix.write(std.posix.STDERR_FILENO,
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO,
             \\  auto-migration needs root — skipped. Re-run as
             \\  `sudo padctl install` or clean up manually:
             \\    sudo systemctl stop padctl.service
@@ -196,16 +198,16 @@ pub fn runLegacySystemUnitMigration(plan: *const InstallPlan) !void {
     if (promptYesNoDefaultYes("Migrate legacy system service now?")) {
         services.runSystemctlSystem(&.{ "stop", "padctl.service" });
         services.runSystemctlSystem(&.{ "disable", "padctl.service" });
-        std.fs.deleteFileAbsolute(old_unit) catch {};
-        std.fs.deleteTreeAbsolute("/etc/systemd/system/padctl.service.d") catch {};
+        fs.deleteFileAbsolute(old_unit) catch {};
+        fs.deleteTreeAbsolute("/etc/systemd/system/padctl.service.d") catch {};
         const old_resume = "/etc/systemd/system/padctl-resume.service";
-        if (std.fs.accessAbsolute(old_resume, .{})) |_| {
+        if (fs.accessAbsolute(old_resume, .{})) |_| {
             services.runSystemctlSystem(&.{ "disable", "padctl-resume.service" });
-            std.fs.deleteFileAbsolute(old_resume) catch {};
+            fs.deleteFileAbsolute(old_resume) catch {};
         } else |_| {}
-        _ = std.posix.write(std.posix.STDERR_FILENO, "  legacy migration complete\n\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "  legacy migration complete\n\n") catch {};
     } else {
-        _ = std.posix.write(std.posix.STDERR_FILENO,
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO,
             \\  skipped — keeping the legacy unit in place. You can
             \\  remove it later by rerunning `padctl install` and
             \\  answering yes, or manually:

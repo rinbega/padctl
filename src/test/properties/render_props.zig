@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const testing = std.testing;
 
 const state = @import("../../core/state.zig");
@@ -22,7 +23,7 @@ test "property: renderFrame robustness — random state never crashes" {
 
         // Test with has_gyro=false
         {
-            var stream = std.io.fixedBufferStream(&out_buf);
+            var stream = compat_io.fixedBufferStream(&out_buf);
             render.renderFrame(stream.writer(), &gs, raw[0..raw_len], random.boolean(), .{}, .raw) catch |err| switch (err) {
                 error.NoSpaceLeft => {},
             };
@@ -30,7 +31,7 @@ test "property: renderFrame robustness — random state never crashes" {
 
         // Test with has_gyro=true
         {
-            var stream = std.io.fixedBufferStream(&out_buf);
+            var stream = compat_io.fixedBufferStream(&out_buf);
             render.renderFrame(stream.writer(), &gs, raw[0..raw_len], random.boolean(), .{ .has_gyro = true }, .raw) catch |err| switch (err) {
                 error.NoSpaceLeft => {},
             };
@@ -62,7 +63,7 @@ test "property: renderFrame robustness — random state never crashes" {
         var raw: [64]u8 = undefined;
         random.bytes(raw[0..raw_len]);
 
-        var stream = std.io.fixedBufferStream(&out_buf);
+        var stream = compat_io.fixedBufferStream(&out_buf);
         render.renderFrame(stream.writer(), &gs, raw[0..raw_len], random.boolean(), .{
             .mapped_buttons = &mapped,
             .output_info = .{ .name = "PBT Pad" },

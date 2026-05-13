@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const posix = std.posix;
 const linux = std.os.linux;
 const Allocator = std.mem.Allocator;
@@ -8,7 +10,7 @@ const paths = @import("config/paths.zig");
 var log_fd: std.atomic.Value(posix.fd_t) = std.atomic.Value(posix.fd_t).init(-1);
 
 /// Serializes concurrent file writes across device threads.
-var log_mutex: std.Thread.Mutex = .{};
+var log_mutex: compat_io.Mutex = .{};
 
 /// Stored log file path for reopening after deletion or lazy open.
 var log_path_buf: [256]u8 = undefined;
@@ -81,14 +83,14 @@ pub fn setMaxLogSize(mb: i64) void {
 /// was pre-existing.
 fn ensureDirRecursive(path: []const u8) !void {
     // Shortest path first: try the leaf directly.
-    std.fs.makeDirAbsolute(path) catch |e| switch (e) {
+    fs.makeDirAbsolute(path) catch |e| switch (e) {
         error.PathAlreadyExists => return,
         error.FileNotFound => {
             // Parent missing — recurse on parent, then retry self.
             const sep = std.mem.lastIndexOfScalar(u8, path, '/') orelse return error.FileNotFound;
             if (sep == 0) return error.FileNotFound; // reached root
             try ensureDirRecursive(path[0..sep]);
-            std.fs.makeDirAbsolute(path) catch |e2| switch (e2) {
+            fs.makeDirAbsolute(path) catch |e2| switch (e2) {
                 error.PathAlreadyExists => return,
                 else => return e2,
             };
@@ -142,7 +144,7 @@ pub fn applyConfig(opts: InitOptions) void {
         if (log_path_len > 0) {
             var confirm_buf: [256]u8 = undefined;
             const confirm = std.fmt.bufPrint(&confirm_buf, "info: file logging active (dump=on): {s}\n", .{log_path_buf[0..log_path_len]}) catch return;
-            _ = posix.write(posix.STDERR_FILENO, confirm) catch {};
+            _ = compat_io.writeFd(posix.STDERR_FILENO, confirm) catch {};
         }
     }
 }
@@ -160,7 +162,7 @@ fn openLogFile() void {
     const log_path = log_path_buf[0..log_path_len];
 
     // Rotate if the log file exceeds the size threshold.
-    if (std.fs.openFileAbsolute(log_path, .{})) |f| {
+    if (fs.openFileAbsolute(log_path, .{})) |f| {
         defer f.close();
         if (f.stat()) |st| {
             if (st.size > max_log_size) {
@@ -170,7 +172,7 @@ fn openLogFile() void {
                     @memcpy(bak_buf[0..log_path_len], log_path);
                     @memcpy(bak_buf[log_path_len .. log_path_len + 2], ".1");
                     const bak_path = bak_buf[0 .. log_path_len + 2];
-                    std.fs.renameAbsolute(log_path, bak_path) catch |err| {
+                    fs.renameAbsolute(log_path, bak_path) catch |err| {
                         // Rename failed (EXDEV across filesystems, ENOSPC,
                         // SELinux relabel rejection). Surface the failure
                         // to stderr so the oversize file isn't rotated
@@ -179,21 +181,21 @@ fn openLogFile() void {
                         // dark. The file will retry rotation on next open.
                         var warn_buf: [256]u8 = undefined;
                         const warn_msg = std.fmt.bufPrint(&warn_buf, "warning: padctl log rotate failed for {s}: {} — log will grow past max_log_size_mb until next restart\n", .{ log_path, err }) catch "warning: padctl log rotate failed\n";
-                        _ = posix.write(posix.STDERR_FILENO, warn_msg) catch {};
+                        _ = compat_io.writeFd(posix.STDERR_FILENO, warn_msg) catch {};
                     };
                 }
             }
         } else |_| {}
     } else |_| {}
 
-    const fd = posix.open(log_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, 0o644) catch return;
+    const fd = posix.openat(posix.AT.FDCWD, log_path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, 0o644) catch return;
     log_fd.store(fd, .release);
 }
 
 /// Close the log file.
 pub fn deinit() void {
     const fd = log_fd.swap(-1, .acq_rel);
-    if (fd != -1) posix.close(fd);
+    if (fd != -1) compat_io.closeFd(fd);
     initialized = false;
 }
 
@@ -202,14 +204,14 @@ pub fn deinit() void {
 /// Must be called under log_mutex. Returns the (possibly new) fd.
 fn reopenIfDeleted(fd: posix.fd_t) posix.fd_t {
     if (log_path_len == 0) return fd;
-    const st = posix.fstat(fd) catch return fd;
+    const st = compat_io.fstat(fd) catch return fd;
     if (st.nlink > 0) return fd;
-    posix.close(fd);
+    compat_io.closeFd(fd);
     const path = log_path_buf[0..log_path_len];
     if (std.mem.lastIndexOfScalar(u8, path, '/')) |sep| {
-        std.fs.makeDirAbsolute(path[0..sep]) catch {};
+        fs.makeDirAbsolute(path[0..sep]) catch {};
     }
-    const new_fd = posix.open(path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, 0o644) catch {
+    const new_fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = true }, 0o644) catch {
         log_fd.store(-1, .release);
         return -1;
     };
@@ -232,7 +234,7 @@ fn ensureFileOpen() posix.fd_t {
 /// Format: [YYYY-MM-DDTHH:MM:SS.mmm] [MONO:nnnnnnn] [level] (scope): message
 pub fn logFn(
     comptime message_level: std.log.Level,
-    comptime scope: @Type(.enum_literal),
+    comptime scope: @EnumLiteral(),
     comptime format: []const u8,
     args: anytype,
 ) void {
@@ -257,17 +259,17 @@ pub fn logFn(
 
     // Format into a stack buffer large enough for any log line.
     var buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const w = fbs.writer();
     nosuspend w.print("[{s}] [MONO:{d}] " ++ level_txt ++ scope_prefix ++ format ++ "\n", .{ ts_str, mono_ns } ++ args) catch {
         @memcpy(buf[buf.len - 4 ..], "...\n");
-        fbs.pos = buf.len;
+        fbs.stream_writer.end = buf.len;
     };
     const msg = fbs.getWritten();
     if (msg.len == 0) return;
 
     // Write to stderr (for systemd journal / terminal).
-    _ = posix.write(posix.STDERR_FILENO, msg) catch {};
+    _ = compat_io.writeFd(posix.STDERR_FILENO, msg) catch {};
 
     // Write to log file: err/warn always persist; debug/info only when dump enabled.
     const always_write = comptime (message_level == .err or message_level == .warn);
@@ -283,7 +285,7 @@ pub fn logFn(
         }
         if (fd != -1) {
             fd = reopenIfDeleted(fd);
-            _ = posix.write(fd, msg) catch {};
+            _ = compat_io.writeFd(fd, msg) catch {};
             // Post-write rotation. openLogFile only rotates at fresh
             // open (startup / lazy open), so without this check a long
             // dump session grows past max_log_size_mb until the daemon
@@ -291,10 +293,10 @@ pub fn logFn(
             // blown through in under two hours. Stat the live fd; when
             // it crosses the threshold, close + reopen, which walks
             // through openLogFile's rotate-rename path.
-            if (posix.fstat(fd)) |st| {
+            if (compat_io.fstat(fd)) |st| {
                 if (st.size > max_log_size) {
                     const old_fd = log_fd.swap(-1, .acq_rel);
-                    if (old_fd != -1) posix.close(old_fd);
+                    if (old_fd != -1) compat_io.closeFd(old_fd);
                     openLogFile();
                 }
             } else |_| {}

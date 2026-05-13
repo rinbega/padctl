@@ -22,6 +22,11 @@ pub fn build(b: *std.Build) void {
 
     const toml_dep = b.dependency("toml", .{ .target = target, .optimize = optimize });
     const toml_mod = toml_dep.module("toml");
+    const compat_fs_mod = b.createModule(.{ .root_source_file = b.path("src/compat/fs.zig"), .target = target, .optimize = optimize });
+    const compat_io_mod = b.createModule(.{ .root_source_file = b.path("src/compat/io.zig"), .target = target, .optimize = optimize });
+    const compat_process_mod = b.createModule(.{ .root_source_file = b.path("src/compat/process.zig"), .target = target, .optimize = optimize });
+    compat_fs_mod.addImport("compat_io", compat_io_mod);
+    compat_process_mod.addImport("compat_fs", compat_fs_mod);
 
     // src module: shared by padctl, padctl-debug, and integration tests
     const src_mod = b.createModule(.{
@@ -32,15 +37,16 @@ pub fn build(b: *std.Build) void {
     });
     src_mod.addImport("toml", toml_mod);
     src_mod.addImport("build_options", build_opts.createModule());
+    addCompat(src_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     if (use_wasm) addWasm3(b, src_mod, wasm3_c_flags);
 
     const exe = b.addExecutable(.{ .name = "padctl", .root_module = src_mod });
     if (use_libusb) {
-        exe.linkSystemLibrary("usb-1.0");
+        exe.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        exe.addIncludePath(b.path("compat"));
+        exe.root_module.addIncludePath(b.path("compat"));
     }
-    exe.linkLibC();
+    exe.root_module.link_libc = true;
     b.installArtifact(exe);
 
     const debug_mod = b.createModule(.{
@@ -50,14 +56,15 @@ pub fn build(b: *std.Build) void {
         .sanitize_c = .trap,
     });
     debug_mod.addImport("src", src_mod);
+    addCompat(debug_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
 
     const debug_exe = b.addExecutable(.{ .name = "padctl-debug", .root_module = debug_mod });
     if (use_libusb) {
-        debug_exe.linkSystemLibrary("usb-1.0");
+        debug_exe.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        debug_exe.addIncludePath(b.path("compat"));
+        debug_exe.root_module.addIncludePath(b.path("compat"));
     }
-    debug_exe.linkLibC();
+    debug_exe.root_module.link_libc = true;
     b.installArtifact(debug_exe);
 
     const capture_analyse_mod = b.createModule(.{
@@ -65,12 +72,14 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    addCompat(capture_analyse_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const capture_toml_gen_mod = b.createModule(.{
         .root_source_file = b.path("src/capture/toml_gen.zig"),
         .target = target,
         .optimize = optimize,
     });
     capture_toml_gen_mod.addImport("analyse", capture_analyse_mod);
+    addCompat(capture_toml_gen_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
 
     const io_hidraw_mod = b.createModule(.{
         .root_source_file = b.path("src/io/hidraw.zig"),
@@ -79,6 +88,7 @@ pub fn build(b: *std.Build) void {
         .sanitize_c = .trap,
     });
     io_hidraw_mod.link_libc = true;
+    addCompat(io_hidraw_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
 
     const capture_mod = b.createModule(.{
         .root_source_file = b.path("tools/padctl-capture.zig"),
@@ -90,8 +100,9 @@ pub fn build(b: *std.Build) void {
     capture_mod.addImport("toml_gen", capture_toml_gen_mod);
     capture_mod.addImport("hidraw_mod", io_hidraw_mod);
     capture_mod.addImport("toml", toml_mod);
+    addCompat(capture_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const capture_exe = b.addExecutable(.{ .name = "padctl-capture", .root_module = capture_mod });
-    capture_exe.linkLibC();
+    capture_exe.root_module.link_libc = true;
     b.installArtifact(capture_exe);
 
     // test: Layer 0 + Layer 1 (CI); refAllDecls in main.zig pulls in debug/render.zig tests
@@ -106,15 +117,16 @@ pub fn build(b: *std.Build) void {
     unit_mod.addImport("analyse", capture_analyse_mod);
     unit_mod.addImport("toml_gen", capture_toml_gen_mod);
     unit_mod.addImport("build_options", build_opts.createModule());
+    addCompat(unit_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     if (use_wasm) addWasm3(b, unit_mod, wasm3_c_flags);
     const unit_filters: []const []const u8 = if (test_filter) |f| &.{f} else &.{};
     const unit_tests = b.addTest(.{ .root_module = unit_mod, .filters = unit_filters });
     if (use_libusb) {
-        unit_tests.linkSystemLibrary("usb-1.0");
+        unit_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        unit_tests.addIncludePath(b.path("compat"));
+        unit_tests.root_module.addIncludePath(b.path("compat"));
     }
-    unit_tests.linkLibC();
+    unit_tests.root_module.link_libc = true;
     if (coverage) unit_tests.setExecCmd(&.{ "kcov", "--include-path=src/", "kcov-output", null });
     const test_step = b.step("test", "Run Layer 0 + Layer 1 tests (CI)");
     test_step.dependOn(&b.addRunArtifact(unit_tests).step);
@@ -131,14 +143,15 @@ pub fn build(b: *std.Build) void {
     tsan_mod.addImport("analyse", capture_analyse_mod);
     tsan_mod.addImport("toml_gen", capture_toml_gen_mod);
     tsan_mod.addImport("build_options", build_opts.createModule());
+    addCompat(tsan_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     if (use_wasm) addWasm3(b, tsan_mod, wasm3_c_flags);
     const tsan_tests = b.addTest(.{ .root_module = tsan_mod });
     if (use_libusb) {
-        tsan_tests.linkSystemLibrary("usb-1.0");
+        tsan_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        tsan_tests.addIncludePath(b.path("compat"));
+        tsan_tests.root_module.addIncludePath(b.path("compat"));
     }
-    tsan_tests.linkLibC();
+    tsan_tests.root_module.link_libc = true;
     const tsan_step = b.step("test-tsan", "Run tests with ThreadSanitizer");
     tsan_step.dependOn(&b.addRunArtifact(tsan_tests).step);
 
@@ -153,14 +166,15 @@ pub fn build(b: *std.Build) void {
     safe_mod.addImport("analyse", capture_analyse_mod);
     safe_mod.addImport("toml_gen", capture_toml_gen_mod);
     safe_mod.addImport("build_options", build_opts.createModule());
+    addCompat(safe_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     if (use_wasm) addWasm3(b, safe_mod, wasm3_c_flags);
     const safe_tests = b.addTest(.{ .root_module = safe_mod });
     if (use_libusb) {
-        safe_tests.linkSystemLibrary("usb-1.0");
+        safe_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        safe_tests.addIncludePath(b.path("compat"));
+        safe_tests.root_module.addIncludePath(b.path("compat"));
     }
-    safe_tests.linkLibC();
+    safe_tests.root_module.link_libc = true;
     const safe_step = b.step("test-safe", "Run tests with ReleaseSafe (optimized + safety checks)");
     safe_step.dependOn(&b.addRunArtifact(safe_tests).step);
 
@@ -192,6 +206,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     smoke_mod.addImport("build_options", build_opts.createModule());
+    addCompat(smoke_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const smoke_tests = b.addTest(.{ .root_module = smoke_mod });
     const run_smoke = b.addRunArtifact(smoke_tests);
     run_smoke.step.dependOn(&exe.step);
@@ -207,13 +222,14 @@ pub fn build(b: *std.Build) void {
     });
     integ_mod.addImport("toml", toml_mod);
     integ_mod.addImport("src", src_mod);
+    addCompat(integ_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const integ_tests = b.addTest(.{ .root_module = integ_mod });
     if (use_libusb) {
-        integ_tests.linkSystemLibrary("usb-1.0");
+        integ_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        integ_tests.addIncludePath(b.path("compat"));
+        integ_tests.root_module.addIncludePath(b.path("compat"));
     }
-    integ_tests.linkLibC();
+    integ_tests.root_module.link_libc = true;
     integration_step.dependOn(&b.addRunArtifact(integ_tests).step);
 
     // uhid_all_devices: L2 config-driven UHID simulation for all device configs
@@ -225,13 +241,14 @@ pub fn build(b: *std.Build) void {
     });
     alldev_mod.addImport("toml", toml_mod);
     alldev_mod.addImport("src", src_mod);
+    addCompat(alldev_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const alldev_tests = b.addTest(.{ .root_module = alldev_mod });
     if (use_libusb) {
-        alldev_tests.linkSystemLibrary("usb-1.0");
+        alldev_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        alldev_tests.addIncludePath(b.path("compat"));
+        alldev_tests.root_module.addIncludePath(b.path("compat"));
     }
-    alldev_tests.linkLibC();
+    alldev_tests.root_module.link_libc = true;
     integration_step.dependOn(&b.addRunArtifact(alldev_tests).step);
 
     // steam_deck_uhid_e2e: Phase 13 Wave 1 T4d — UhidSimulator → hidraw →
@@ -245,13 +262,14 @@ pub fn build(b: *std.Build) void {
     });
     deck_e2e_mod.addImport("toml", toml_mod);
     deck_e2e_mod.addImport("src", src_mod);
+    addCompat(deck_e2e_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const deck_e2e_tests = b.addTest(.{ .root_module = deck_e2e_mod });
     if (use_libusb) {
-        deck_e2e_tests.linkSystemLibrary("usb-1.0");
+        deck_e2e_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        deck_e2e_tests.addIncludePath(b.path("compat"));
+        deck_e2e_tests.root_module.addIncludePath(b.path("compat"));
     }
-    deck_e2e_tests.linkLibC();
+    deck_e2e_tests.root_module.link_libc = true;
     integration_step.dependOn(&b.addRunArtifact(deck_e2e_tests).step);
 
     // supervisor_uhid_grace_integration: issue-131-A real-kernel validation.
@@ -265,13 +283,14 @@ pub fn build(b: *std.Build) void {
     });
     grace_int_mod.addImport("toml", toml_mod);
     grace_int_mod.addImport("src", src_mod);
+    addCompat(grace_int_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const grace_int_tests = b.addTest(.{ .root_module = grace_int_mod });
     if (use_libusb) {
-        grace_int_tests.linkSystemLibrary("usb-1.0");
+        grace_int_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        grace_int_tests.addIncludePath(b.path("compat"));
+        grace_int_tests.root_module.addIncludePath(b.path("compat"));
     }
-    grace_int_tests.linkLibC();
+    grace_int_tests.root_module.link_libc = true;
     integration_step.dependOn(&b.addRunArtifact(grace_int_tests).step);
 
     // Phase 13 Wave 3 T5f: Layer 1 routing tests — pure pipe2 fixture, no
@@ -285,13 +304,14 @@ pub fn build(b: *std.Build) void {
     });
     routing_mod.addImport("toml", toml_mod);
     routing_mod.addImport("src", src_mod);
+    addCompat(routing_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const routing_tests = b.addTest(.{ .root_module = routing_mod });
     if (use_libusb) {
-        routing_tests.linkSystemLibrary("usb-1.0");
+        routing_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        routing_tests.addIncludePath(b.path("compat"));
+        routing_tests.root_module.addIncludePath(b.path("compat"));
     }
-    routing_tests.linkLibC();
+    routing_tests.root_module.link_libc = true;
     test_step.dependOn(&b.addRunArtifact(routing_tests).step);
 
     // Wave 6 T3 + T6: uhid_output_dispatch_test and wave6_pidff_e2e_test are
@@ -308,13 +328,14 @@ pub fn build(b: *std.Build) void {
         .sanitize_c = .trap,
     });
     e2e_mod.addImport("src", src_mod);
+    addCompat(e2e_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const e2e_tests = b.addTest(.{ .root_module = e2e_mod });
     if (use_libusb) {
-        e2e_tests.linkSystemLibrary("usb-1.0");
+        e2e_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        e2e_tests.addIncludePath(b.path("compat"));
+        e2e_tests.root_module.addIncludePath(b.path("compat"));
     }
-    e2e_tests.linkLibC();
+    e2e_tests.root_module.link_libc = true;
     e2e_step.dependOn(&b.addRunArtifact(e2e_tests).step);
 
     // L3 generative e2e: all device configs with mapping layer
@@ -326,13 +347,14 @@ pub fn build(b: *std.Build) void {
     });
     gen_e2e_mod.addImport("src", src_mod);
     gen_e2e_mod.addImport("toml", toml_mod);
+    addCompat(gen_e2e_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const gen_e2e_tests = b.addTest(.{ .root_module = gen_e2e_mod });
     if (use_libusb) {
-        gen_e2e_tests.linkSystemLibrary("usb-1.0");
+        gen_e2e_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        gen_e2e_tests.addIncludePath(b.path("compat"));
+        gen_e2e_tests.root_module.addIncludePath(b.path("compat"));
     }
-    gen_e2e_tests.linkLibC();
+    gen_e2e_tests.root_module.link_libc = true;
     e2e_step.dependOn(&b.addRunArtifact(gen_e2e_tests).step);
 
     // test-uhid: UHID kernel-touching tests. Excluded from test/test-safe/test-tsan
@@ -348,27 +370,35 @@ pub fn build(b: *std.Build) void {
         .sanitize_c = .trap,
     });
     uhid_mod.addImport("toml", toml_mod);
+    addCompat(uhid_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
     const uhid_tests = b.addTest(.{ .root_module = uhid_mod });
     if (use_libusb) {
-        uhid_tests.linkSystemLibrary("usb-1.0");
+        uhid_tests.root_module.linkSystemLibrary("usb-1.0", .{});
     } else {
-        uhid_tests.addIncludePath(b.path("compat"));
+        uhid_tests.root_module.addIncludePath(b.path("compat"));
     }
-    uhid_tests.linkLibC();
+    uhid_tests.root_module.link_libc = true;
     uhid_step.dependOn(&b.addRunArtifact(uhid_tests).step);
 
     // spike (only available when spike/toml_spike.zig exists)
-    if (std.fs.cwd().access("spike/toml_spike.zig", .{})) |_| {
+    if (std.Io.Dir.cwd().access(b.graph.io, "spike/toml_spike.zig", .{})) |_| {
         const spike_mod = b.createModule(.{
             .root_source_file = b.path("spike/toml_spike.zig"),
             .target = target,
             .optimize = optimize,
         });
         spike_mod.addImport("toml", toml_mod);
+        addCompat(spike_mod, compat_fs_mod, compat_io_mod, compat_process_mod);
         const spike_exe = b.addExecutable(.{ .name = "toml-spike", .root_module = spike_mod });
         const spike_step = b.step("spike", "Run TOML spike");
         spike_step.dependOn(&b.addRunArtifact(spike_exe).step);
     } else |_| {}
+}
+
+fn addCompat(mod: *std.Build.Module, fs_mod: *std.Build.Module, io_mod: *std.Build.Module, process_mod: *std.Build.Module) void {
+    mod.addImport("compat_fs", fs_mod);
+    mod.addImport("compat_io", io_mod);
+    mod.addImport("compat_process", process_mod);
 }
 
 fn addWasm3(b: *std.Build, mod: *std.Build.Module, c_flags: []const []const u8) void {

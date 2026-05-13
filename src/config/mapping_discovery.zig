@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs = @import("compat_fs");
 const paths = @import("paths.zig");
 
 pub const Source = enum { user, system, package };
@@ -20,7 +21,7 @@ pub fn discoverMappings(allocator: std.mem.Allocator) ![]MappingProfile {
     var seen = std.StringHashMap(void).init(allocator);
     defer seen.deinit();
 
-    var list: std.ArrayList(MappingProfile) = .{};
+    var list: std.ArrayList(MappingProfile) = .empty;
     errdefer {
         for (list.items) |p| {
             allocator.free(p.name);
@@ -30,10 +31,10 @@ pub fn discoverMappings(allocator: std.mem.Allocator) ![]MappingProfile {
     }
 
     for (dirs, sources) |dir_path, source| {
-        var dir = if (std.fs.path.isAbsolute(dir_path))
-            std.fs.openDirAbsolute(dir_path, .{ .iterate = true }) catch continue
+        var dir = if (fs.path.isAbsolute(dir_path))
+            fs.openDirAbsolute(dir_path, .{ .iterate = true }) catch continue
         else
-            std.fs.cwd().openDir(dir_path, .{ .iterate = true }) catch continue;
+            fs.cwd().openDir(dir_path, .{ .iterate = true }) catch continue;
         defer dir.close();
 
         var it = dir.iterate();
@@ -94,18 +95,18 @@ test "discoverMappings: temp dir with profiles" {
     const pkg_dir = base ++ "/package/mappings";
 
     // Clean up from previous runs
-    std.fs.deleteTreeAbsolute(base) catch {};
+    fs.deleteTreeAbsolute(base) catch {};
 
     // Create directories
-    try std.fs.makeDirAbsolute(base);
+    try fs.makeDirAbsolute(base);
     for ([_][]const u8{ base ++ "/user", user_dir, base ++ "/system", sys_dir, base ++ "/package", pkg_dir }) |d| {
-        try std.fs.makeDirAbsolute(d);
+        try fs.makeDirAbsolute(d);
     }
-    defer std.fs.deleteTreeAbsolute(base) catch {};
+    defer fs.deleteTreeAbsolute(base) catch {};
 
     // Create mapping files
     for ([_][]const u8{ user_dir ++ "/fps.toml", sys_dir ++ "/racing.toml", pkg_dir ++ "/fps.toml" }) |p| {
-        const f = try std.fs.createFileAbsolute(p, .{});
+        const f = try fs.createFileAbsolute(p, .{});
         f.close();
     }
 
@@ -113,13 +114,13 @@ test "discoverMappings: temp dir with profiles" {
     var seen = std.StringHashMap(void).init(allocator);
     defer seen.deinit();
 
-    var list: std.ArrayList(MappingProfile) = .{};
+    var list: std.ArrayList(MappingProfile) = .empty;
 
     const dirs = [_][]const u8{ user_dir, sys_dir, pkg_dir };
     const sources = [_]Source{ .user, .system, .package };
 
     for (dirs, sources) |dir_path, source| {
-        var dir = std.fs.openDirAbsolute(dir_path, .{ .iterate = true }) catch continue;
+        var dir = fs.openDirAbsolute(dir_path, .{ .iterate = true }) catch continue;
         defer dir.close();
 
         var it = dir.iterate();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs = @import("compat_fs");
 const toml = @import("toml");
 const paths = @import("paths.zig");
 
@@ -113,7 +114,7 @@ pub fn loadFromDir(allocator: std.mem.Allocator, dir_path: []const u8) LoadDirEr
     const config_path = std.fmt.allocPrint(allocator, "{s}/config.toml", .{dir_path}) catch return null;
     defer allocator.free(config_path);
 
-    const content = std.fs.cwd().readFileAlloc(allocator, config_path, 256 * 1024) catch |err| {
+    const content = fs.cwd().readFileAlloc(allocator, config_path, 256 * 1024) catch |err| {
         if (err != error.FileNotFound)
             std.log.warn("user config: cannot read {s}: {}", .{ config_path, err });
         return null;
@@ -163,24 +164,27 @@ pub fn writeAtomic(
     config_path: []const u8,
     cfg: *const UserConfig,
 ) !void {
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
-    try emitToml(buf.writer(allocator), cfg);
+    var writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &buf);
+    errdefer buf = writer.toArrayList();
+    try emitToml(&writer.writer, cfg);
+    buf = writer.toArrayList();
 
     const tmp_path = try std.fmt.allocPrint(allocator, "{s}.tmp", .{config_path});
     defer allocator.free(tmp_path);
 
     {
-        var f = try std.fs.createFileAbsolute(tmp_path, .{ .truncate = true });
+        var f = try fs.createFileAbsolute(tmp_path, .{ .truncate = true });
         defer f.close();
         f.writeAll(buf.items) catch |err| {
-            std.fs.deleteFileAbsolute(tmp_path) catch {};
+            fs.deleteFileAbsolute(tmp_path) catch {};
             return err;
         };
         f.sync() catch {};
     }
-    errdefer std.fs.deleteFileAbsolute(tmp_path) catch {};
-    try std.posix.rename(tmp_path, config_path);
+    errdefer fs.deleteFileAbsolute(tmp_path) catch {};
+    try fs.renameAbsolute(tmp_path, config_path);
 }
 
 /// Serialise `cfg` to a TOML writer. Sections with all-default values are
@@ -671,21 +675,21 @@ test "writeAtomic escapes TOML special characters in device names" {
 
 test "escapeTomlString rejects newline (PR #168 regression)" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try std.testing.expectError(error.InvalidDeviceName, escapeTomlString(buf.writer(a), "Bad\nName"));
 }
 
 test "escapeTomlString rejects control byte 0x07 (PR #168 regression)" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try std.testing.expectError(error.InvalidDeviceName, escapeTomlString(buf.writer(a), "Bad\x07Name"));
 }
 
 test "escapeTomlString allows tab (TOML-spec-allowed)" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try escapeTomlString(buf.writer(a), "Foo\tBar");
     try std.testing.expectEqualStrings("Foo\tBar", buf.items);
@@ -693,7 +697,7 @@ test "escapeTomlString allows tab (TOML-spec-allowed)" {
 
 test "escapeTomlString escapes backslash and double-quote" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try escapeTomlString(buf.writer(a), "a\\b\"c");
     try std.testing.expectEqualStrings("a\\\\b\\\"c", buf.items);

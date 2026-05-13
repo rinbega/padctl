@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const mem = std.mem;
 const state = @import("../core/state.zig");
 const device_config = @import("../config/device.zig");
@@ -1044,7 +1045,7 @@ fn renderStats(writer: anytype, st: *const Stats) !void {
     try sectionHeader(writer, "Stats");
 
     // Line 1: packets, keys, uptime
-    const now = std.time.milliTimestamp();
+    const now = compat_io.milliTimestamp();
     const uptime_s: u64 = @intCast(@max(0, @divTrunc(now - st.start_time, 1000)));
     const mins = uptime_s / 60;
     const secs = uptime_s % 60;
@@ -1120,7 +1121,7 @@ const default_config = RenderConfig{ .has_gyro = true };
 
 test "render: renderFrame: contains axis values" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = makeTestState();
     const raw = [_]u8{ 0x5a, 0xa5, 0xef, 0x01, 0x02 };
     try renderFrame(fbs.writer(), &gs, &raw, false, default_config, .raw);
@@ -1133,7 +1134,7 @@ test "render: renderFrame: contains axis values" {
 
 test "render: renderFrame: contains trigger values" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = makeTestState();
     const raw = [_]u8{};
     try renderFrame(fbs.writer(), &gs, &raw, false, default_config, .raw);
@@ -1144,7 +1145,7 @@ test "render: renderFrame: contains trigger values" {
 
 test "render: renderFrame: contains gyro values" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = makeTestState();
     const raw = [_]u8{};
     try renderFrame(fbs.writer(), &gs, &raw, false, default_config, .raw);
@@ -1156,7 +1157,7 @@ test "render: renderFrame: contains gyro values" {
 
 test "render: renderFrame: no gyro section when disabled" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = makeTestState();
     const raw = [_]u8{};
     try renderFrame(fbs.writer(), &gs, &raw, false, .{}, .raw);
@@ -1167,7 +1168,7 @@ test "render: renderFrame: no gyro section when disabled" {
 
 test "render: renderFrame: touchpad section when enabled" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     var gs = GamepadState{};
     gs.touch0_x = 500;
     gs.touch0_active = true;
@@ -1180,7 +1181,7 @@ test "render: renderFrame: touchpad section when enabled" {
 
 test "render: renderFrame: contains raw hex bytes" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = GamepadState{};
     const raw = [_]u8{ 0xde, 0xad, 0xbe, 0xef };
     try renderFrame(fbs.writer(), &gs, &raw, false, .{}, .raw);
@@ -1193,7 +1194,7 @@ test "render: renderFrame: contains raw hex bytes" {
 
 test "render: renderFrame: rumble_on shows rumble indicator" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = GamepadState{};
     const raw = [_]u8{};
     try renderFrame(fbs.writer(), &gs, &raw, true, .{}, .raw);
@@ -1203,7 +1204,7 @@ test "render: renderFrame: rumble_on shows rumble indicator" {
 
 test "render: renderFrame: contains ANSI escape sequences" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = GamepadState{};
     const raw = [_]u8{};
     try renderFrame(fbs.writer(), &gs, &raw, false, .{}, .raw);
@@ -1214,8 +1215,8 @@ test "render: renderFrame: contains ANSI escape sequences" {
 test "render: renderFrame: pressed button highlighted differently" {
     var buf_pressed: [8192]u8 = undefined;
     var buf_released: [8192]u8 = undefined;
-    var fbs1 = std.io.fixedBufferStream(&buf_pressed);
-    var fbs2 = std.io.fixedBufferStream(&buf_released);
+    var fbs1 = compat_io.fixedBufferStream(&buf_pressed);
+    var fbs2 = compat_io.fixedBufferStream(&buf_released);
 
     var gs_pressed = GamepadState{};
     gs_pressed.buttons = @as(u64, 1) << @as(u6, @intCast(@intFromEnum(ButtonId.A)));
@@ -1231,7 +1232,7 @@ test "render: renderFrame: pressed button highlighted differently" {
 
 test "render: renderFrame: extended buttons shown when configured" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     var gs = GamepadState{};
     gs.buttons = @as(u64, 1) << @as(u6, @intCast(@intFromEnum(ButtonId.C)));
     const raw = [_]u8{};
@@ -1243,7 +1244,7 @@ test "render: renderFrame: extended buttons shown when configured" {
 
 test "render: renderFrame: mapped mode shows grouped outputs" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = makeTestState();
     const raw = [_]u8{ 0x01, 0x02 };
 
@@ -1343,14 +1344,14 @@ test "render: Stats: ring buffer wraps at 8" {
 
 test "render: renderStats: produces Stats section with data" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = GamepadState{};
     const raw = [_]u8{};
 
-    var st = Stats.init(std.time.milliTimestamp() - 5000);
+    var st = Stats.init(compat_io.milliTimestamp() - 5000);
     st.packets_total = 300;
     st.packets_per_sec = 60;
-    st.recordButtonChange(.A, true, std.time.milliTimestamp() - 100);
+    st.recordButtonChange(.A, true, compat_io.milliTimestamp() - 100);
     st.key_press_count = 12;
 
     const cfg = RenderConfig{ .stats = &st };

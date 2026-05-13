@@ -1,13 +1,14 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const linux = std.os.linux;
 
 pub fn openNetlinkUevent() !posix.fd_t {
-    const fd = try posix.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, linux.NETLINK.KOBJECT_UEVENT);
-    errdefer posix.close(fd);
+    const fd = try compat_io.socket(linux.AF.NETLINK, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, linux.NETLINK.KOBJECT_UEVENT);
+    errdefer compat_io.closeFd(fd);
     // Group 1 = kernel uevent multicast. Group 2 is a libudev internal socket, not a real kernel group.
     const addr = linux.sockaddr.nl{ .pid = 0, .groups = 1 };
-    try posix.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.nl));
+    try compat_io.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.nl));
     return fd;
 }
 
@@ -62,7 +63,7 @@ pub fn parseUevent(buf: []const u8) Uevent {
 pub fn drainNetlink(fd: posix.fd_t, ctx: anytype, comptime callback: fn (@TypeOf(ctx), UeventAction, []const u8) void) void {
     var buf: [2048]u8 = undefined;
     while (true) {
-        const n = posix.recv(fd, &buf, 0) catch |err| switch (err) {
+        const n = compat_io.recv(fd, &buf, 0) catch |err| switch (err) {
             error.WouldBlock => return,
             else => return,
         };

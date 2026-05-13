@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const builtin = @import("builtin");
 const posix = std.posix;
 const linux = std.os.linux;
@@ -79,7 +81,7 @@ fn initInotify(allocator: std.mem.Allocator) InotifyResult {
 
     const config_dir = config_paths.userConfigDir(allocator) catch return disabled;
 
-    std.fs.accessAbsolute(config_dir, .{}) catch {
+    fs.accessAbsolute(config_dir, .{}) catch {
         allocator.free(config_dir);
         return disabled;
     };
@@ -91,7 +93,7 @@ fn initInotify(allocator: std.mem.Allocator) InotifyResult {
     defer allocator.free(dir_z);
 
     const rc_init = linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK);
-    const init_err = linux.E.init(rc_init);
+    const init_err = linux.errno(rc_init);
     if (init_err != .SUCCESS) {
         allocator.free(config_dir);
         return disabled;
@@ -100,21 +102,21 @@ fn initInotify(allocator: std.mem.Allocator) InotifyResult {
 
     const root_mask = linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO | linux.IN.MOVED_FROM | linux.IN.DELETE | linux.IN.CREATE;
     const rc_watch = linux.inotify_add_watch(in_fd, dir_z.ptr, root_mask);
-    const watch_err = linux.E.init(rc_watch);
+    const watch_err = linux.errno(rc_watch);
     if (watch_err != .SUCCESS) {
-        posix.close(in_fd);
+        compat_io.closeFd(in_fd);
         allocator.free(config_dir);
         return disabled;
     }
 
     const mappings_dir = std.fmt.allocPrint(allocator, "{s}/mappings", .{config_dir}) catch {
-        posix.close(in_fd);
+        compat_io.closeFd(in_fd);
         allocator.free(config_dir);
         return disabled;
     };
     defer allocator.free(mappings_dir);
     const mappings_z = allocator.dupeZ(u8, mappings_dir) catch {
-        posix.close(in_fd);
+        compat_io.closeFd(in_fd);
         allocator.free(config_dir);
         return disabled;
     };
@@ -122,13 +124,13 @@ fn initInotify(allocator: std.mem.Allocator) InotifyResult {
 
     const map_mask = linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO | linux.IN.MOVED_FROM | linux.IN.DELETE | linux.IN.CREATE;
     const rc_map_watch = linux.inotify_add_watch(in_fd, mappings_z.ptr, map_mask);
-    const map_watch_err = linux.E.init(rc_map_watch);
+    const map_watch_err = linux.errno(rc_map_watch);
     if (map_watch_err != .SUCCESS) {
         std.log.warn("inotify watch on {s} failed: {} (continuing with root watch only)", .{ mappings_dir, map_watch_err });
     }
 
-    const db_fd = posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch {
-        posix.close(in_fd);
+    const db_fd = compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch {
+        compat_io.closeFd(in_fd);
         allocator.free(config_dir);
         return disabled;
     };
@@ -206,34 +208,34 @@ pub const Supervisor = struct {
         posix.sigaddset(&stop_mask, linux.SIG.TERM);
         posix.sigaddset(&stop_mask, linux.SIG.INT);
         posix.sigprocmask(linux.SIG.BLOCK, &stop_mask, null);
-        const stop_fd = try posix.signalfd(-1, &stop_mask, 0);
-        errdefer posix.close(stop_fd);
+        const stop_fd = try compat_io.signalfd(-1, &stop_mask, 0);
+        errdefer compat_io.closeFd(stop_fd);
 
         var hup_mask = posix.sigemptyset();
         posix.sigaddset(&hup_mask, linux.SIG.HUP);
         posix.sigprocmask(linux.SIG.BLOCK, &hup_mask, null);
-        const hup_fd = try posix.signalfd(-1, &hup_mask, 0);
-        errdefer posix.close(hup_fd);
+        const hup_fd = try compat_io.signalfd(-1, &hup_mask, 0);
+        errdefer compat_io.closeFd(hup_fd);
 
         const nl_fd = netlink.openNetlinkUevent() catch |err| blk: {
             std.log.warn("netlink unavailable: {}", .{err});
             break :blk -1;
         };
-        errdefer if (nl_fd >= 0) posix.close(nl_fd);
+        errdefer if (nl_fd >= 0) compat_io.closeFd(nl_fd);
 
-        const retry_fd = posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch blk: {
+        const retry_fd = compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch blk: {
             std.log.warn("hotplug retry timer unavailable", .{});
             break :blk -1;
         };
-        errdefer if (retry_fd >= 0) posix.close(retry_fd);
+        errdefer if (retry_fd >= 0) compat_io.closeFd(retry_fd);
 
         // Issue #131-A: timerfd that fires when a suspended instance's grace
         // window expires so the main loop can tear the uinput down.
-        const grace_fd = posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch blk: {
+        const grace_fd = compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch blk: {
             std.log.warn("suspend grace timer unavailable", .{});
             break :blk -1;
         };
-        errdefer if (grace_fd >= 0) posix.close(grace_fd);
+        errdefer if (grace_fd >= 0) compat_io.closeFd(grace_fd);
 
         const inotify_result = initInotify(allocator);
 
@@ -247,16 +249,16 @@ pub const Supervisor = struct {
 
         var sup: Supervisor = .{
             .allocator = allocator,
-            .managed = .{},
+            .managed = .empty,
             .stop_fd = stop_fd,
             .hup_fd = hup_fd,
             .netlink_fd = nl_fd,
             .inotify_fd = inotify_result.inotify_fd,
             .debounce_fd = inotify_result.debounce_fd,
             .hotplug_retry_fd = retry_fd,
-            .hotplug_pending = .{},
+            .hotplug_pending = .empty,
             .config_dir = inotify_result.config_dir,
-            .configs = .{},
+            .configs = .empty,
             .devname_map = std.StringHashMap([]const u8).init(allocator),
             .ctrl_sock = sock,
             .user_cfg = user_config_mod.load(allocator),
@@ -290,22 +292,22 @@ pub const Supervisor = struct {
     }
 
     pub fn initForTest(allocator: std.mem.Allocator) !Supervisor {
-        const stop_fd = try posix.eventfd(0, ioctl.EFD_CLOEXEC | ioctl.EFD_NONBLOCK);
-        errdefer posix.close(stop_fd);
-        const hup_fd = try posix.eventfd(0, ioctl.EFD_CLOEXEC | ioctl.EFD_NONBLOCK);
-        errdefer posix.close(hup_fd);
+        const stop_fd = try compat_io.eventfd(0, ioctl.EFD_CLOEXEC | ioctl.EFD_NONBLOCK);
+        errdefer compat_io.closeFd(stop_fd);
+        const hup_fd = try compat_io.eventfd(0, ioctl.EFD_CLOEXEC | ioctl.EFD_NONBLOCK);
+        errdefer compat_io.closeFd(hup_fd);
         return .{
             .allocator = allocator,
-            .managed = .{},
+            .managed = .empty,
             .stop_fd = stop_fd,
             .hup_fd = hup_fd,
             .netlink_fd = -1,
             .inotify_fd = -1,
             .debounce_fd = -1,
             .hotplug_retry_fd = -1,
-            .hotplug_pending = .{},
+            .hotplug_pending = .empty,
             .config_dir = null,
-            .configs = .{},
+            .configs = .empty,
             .devname_map = std.StringHashMap([]const u8).init(allocator),
             .ctrl_sock = null,
             .test_switch_mapping_override = null,
@@ -317,13 +319,13 @@ pub const Supervisor = struct {
         if (self.ctrl_sock) |*cs| cs.deinit();
         if (self.user_cfg) |*uc| uc.deinit();
         if (self.test_switch_mapping_override) |p| self.allocator.free(p);
-        posix.close(self.stop_fd);
-        posix.close(self.hup_fd);
-        if (self.netlink_fd >= 0) posix.close(self.netlink_fd);
-        if (self.inotify_fd >= 0) posix.close(self.inotify_fd);
-        if (self.debounce_fd >= 0) posix.close(self.debounce_fd);
-        if (self.hotplug_retry_fd >= 0) posix.close(self.hotplug_retry_fd);
-        if (self.grace_timer_fd >= 0) posix.close(self.grace_timer_fd);
+        compat_io.closeFd(self.stop_fd);
+        compat_io.closeFd(self.hup_fd);
+        if (self.netlink_fd >= 0) compat_io.closeFd(self.netlink_fd);
+        if (self.inotify_fd >= 0) compat_io.closeFd(self.inotify_fd);
+        if (self.debounce_fd >= 0) compat_io.closeFd(self.debounce_fd);
+        if (self.hotplug_retry_fd >= 0) compat_io.closeFd(self.hotplug_retry_fd);
+        if (self.grace_timer_fd >= 0) compat_io.closeFd(self.grace_timer_fd);
         self.hotplug_pending.deinit(self.allocator);
         if (self.config_dir) |dir| self.allocator.free(dir);
         if (self.managed.items.len > 0) self.stopAll();
@@ -458,7 +460,7 @@ pub const Supervisor = struct {
         if (rc != 0) {
             // Extremely unlikely on Linux; fall back to nanoTimestamp so
             // we still return a plausibly-increasing value.
-            const ns = std.time.nanoTimestamp();
+            const ns = compat_io.nanoTimestamp();
             return @intCast(if (ns < 0) 0 else ns);
         }
         const sec: u64 = @intCast(ts.sec);
@@ -901,7 +903,7 @@ pub const Supervisor = struct {
         new_configs: []const ConfigEntry,
         initFn: *const fn (allocator: std.mem.Allocator, entry: ConfigEntry) anyerror!*DeviceInstance,
     ) !void {
-        var to_remove = std.ArrayList(usize){};
+        var to_remove = std.ArrayList(usize).empty;
         defer to_remove.deinit(self.allocator);
 
         outer: for (self.managed.items, 0..) |*m, i| {
@@ -1391,7 +1393,7 @@ pub const Supervisor = struct {
         }
         defer self.allocator.free(path.?);
 
-        var targets = std.ArrayList(usize){};
+        var targets = std.ArrayList(usize).empty;
         defer targets.deinit(self.allocator);
 
         if (device_id) |dev_id| {
@@ -1422,7 +1424,7 @@ pub const Supervisor = struct {
             }
         }
 
-        var txs = std.ArrayList(SwitchTx){};
+        var txs = std.ArrayList(SwitchTx).empty;
         defer {
             self.cleanupSwitchTxs(txs.items);
             txs.deinit(self.allocator);
@@ -1491,7 +1493,7 @@ pub const Supervisor = struct {
     fn handleStatus(self: *Supervisor, fd: posix.fd_t) void {
         var cs = &self.ctrl_sock.?;
         var buf: [1024]u8 = undefined;
-        var stream = std.io.fixedBufferStream(&buf);
+        var stream = compat_io.fixedBufferStream(&buf);
         const w = stream.writer();
 
         w.writeAll("STATUS") catch return;
@@ -1521,7 +1523,7 @@ pub const Supervisor = struct {
         defer mapping_discovery.freeProfiles(self.allocator, profiles);
 
         var resp_buf: [1024]u8 = undefined;
-        var fbs = std.io.fixedBufferStream(&resp_buf);
+        var fbs = compat_io.fixedBufferStream(&resp_buf);
         const w = fbs.writer();
         w.writeAll("LIST") catch {
             self.ctrl_sock.?.sendResponse(fd, "LIST\n");
@@ -1605,7 +1607,7 @@ pub const Supervisor = struct {
     }
 
     pub fn startFromDirWithRoot(self: *Supervisor, dir_path: []const u8, dev_root: []const u8) !void {
-        var dir = try std.fs.cwd().openDir(dir_path, .{ .iterate = true });
+        var dir = try fs.cwd().openDir(dir_path, .{ .iterate = true });
         defer dir.close();
 
         // seen deduplicates by physical path across all TOML files; owns the key bytes.
@@ -1622,7 +1624,7 @@ pub const Supervisor = struct {
             if (entry.kind != .file) continue;
             if (!std.mem.endsWith(u8, entry.basename, ".toml")) continue;
 
-            var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+            var path_buf: [fs.max_path_bytes]u8 = undefined;
             const toml_path = try std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir_path, entry.path });
 
             const parsed = config_device.parseFile(self.allocator, toml_path) catch |err| {
@@ -1725,7 +1727,7 @@ pub const Supervisor = struct {
                     continue;
                 };
                 // Register devname → phys so detach() can find this instance.
-                const devname = std.fs.path.basename(hidraw_path);
+                const devname = fs.path.basename(hidraw_path);
                 self.bindManagedDevname(&self.managed.items[self.managed.items.len - 1], devname, phys) catch |err|
                     std.log.warn("bindManagedDevname failed for {s}: {s}", .{ phys, @errorName(err) });
                 // phys stays in seen (owned there) and also duped by spawnInstance for ManagedInstance.
@@ -1747,7 +1749,7 @@ pub const Supervisor = struct {
 
     pub fn startFromDirs(self: *Supervisor, dirs: []const []const u8) void {
         for (dirs) |dir| {
-            std.fs.accessAbsolute(dir, .{}) catch |err| {
+            fs.accessAbsolute(dir, .{}) catch |err| {
                 std.log.warn("skipping config dir '{s}': {}", .{ dir, err });
                 continue;
             };
@@ -1834,14 +1836,14 @@ pub const Supervisor = struct {
         var path_buf: [128]u8 = undefined;
         const path = try std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dev_root, devname });
 
-        const fd = posix.open(path, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) catch |err| {
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) catch |err| {
             if (isTransientOpenError(err)) {
                 std.log.warn("hotplug: {s} not ready ({s}), will retry", .{ path, @errorName(err) });
                 return error.HotplugTransient;
             }
             return err;
         };
-        defer posix.close(fd);
+        defer compat_io.closeFd(fd);
 
         var info: ioctl.HidrawDevinfo = undefined;
         if (linux.ioctl(fd, ioctl.HIDIOCGRAWINFO, @intFromPtr(&info)) != 0) return;
@@ -2063,17 +2065,17 @@ test "supervisor: Supervisor: global SWITCH rolls back all devices on failure" {
     defer parsed_dev.deinit();
 
     const base_dir = "/tmp/padctl_supervisor_test_switch";
-    std.fs.deleteTreeAbsolute(base_dir) catch {};
-    try std.fs.makeDirAbsolute(base_dir);
-    defer std.fs.deleteTreeAbsolute(base_dir) catch {};
+    fs.deleteTreeAbsolute(base_dir) catch {};
+    try fs.makeDirAbsolute(base_dir);
+    defer fs.deleteTreeAbsolute(base_dir) catch {};
 
     const mappings_dir = try std.fmt.allocPrint(allocator, "{s}/mappings", .{base_dir});
     defer allocator.free(mappings_dir);
-    try std.fs.makeDirAbsolute(mappings_dir);
+    try fs.makeDirAbsolute(mappings_dir);
     const mapping_path = try std.fmt.allocPrint(allocator, "{s}/fps.toml", .{mappings_dir});
     defer allocator.free(mapping_path);
     {
-        const f = try std.fs.createFileAbsolute(mapping_path, .{});
+        const f = try fs.createFileAbsolute(mapping_path, .{});
         f.close();
     }
 
@@ -2093,8 +2095,8 @@ test "supervisor: Supervisor: global SWITCH rolls back all devices on failure" {
     };
 
     const resp_fds = try testSocketpair();
-    defer posix.close(resp_fds[0]);
-    defer posix.close(resp_fds[1]);
+    defer compat_io.closeFd(resp_fds[0]);
+    defer compat_io.closeFd(resp_fds[1]);
 
     var mock_a = try MockDeviceIO.init(allocator, &.{});
     defer mock_a.deinit();
@@ -2144,17 +2146,17 @@ test "supervisor: switch to mapping with new aux KEY_* rebuilds aux caps (issue 
     defer parsed_dev.deinit();
 
     const base_dir = "/tmp/padctl_supervisor_test_switch_issue142";
-    std.fs.deleteTreeAbsolute(base_dir) catch {};
-    try std.fs.makeDirAbsolute(base_dir);
-    defer std.fs.deleteTreeAbsolute(base_dir) catch {};
+    fs.deleteTreeAbsolute(base_dir) catch {};
+    try fs.makeDirAbsolute(base_dir);
+    defer fs.deleteTreeAbsolute(base_dir) catch {};
 
     const mappings_dir = try std.fmt.allocPrint(allocator, "{s}/mappings", .{base_dir});
     defer allocator.free(mappings_dir);
-    try std.fs.makeDirAbsolute(mappings_dir);
+    try fs.makeDirAbsolute(mappings_dir);
     const mapping_path = try std.fmt.allocPrint(allocator, "{s}/keys.toml", .{mappings_dir});
     defer allocator.free(mapping_path);
     {
-        const f = try std.fs.createFileAbsolute(mapping_path, .{});
+        const f = try fs.createFileAbsolute(mapping_path, .{});
         defer f.close();
         // Mapping that triggers needs_keyboard=true (C -> KEY_G). The bug
         // manifested precisely when switching INTO such a mapping.
@@ -2177,8 +2179,8 @@ test "supervisor: switch to mapping with new aux KEY_* rebuilds aux caps (issue 
     };
 
     const resp_fds = try testSocketpair();
-    defer posix.close(resp_fds[0]);
-    defer posix.close(resp_fds[1]);
+    defer compat_io.closeFd(resp_fds[0]);
+    defer compat_io.closeFd(resp_fds[1]);
 
     var mock = try MockDeviceIO.init(allocator, &.{});
     defer mock.deinit();
@@ -2215,9 +2217,9 @@ test "supervisor: Supervisor: SWITCH with no devices returns no-devices" {
     const allocator = testing.allocator;
 
     const base_dir = "/tmp/padctl_supervisor_test_no_devices";
-    std.fs.deleteTreeAbsolute(base_dir) catch {};
-    try std.fs.makeDirAbsolute(base_dir);
-    defer std.fs.deleteTreeAbsolute(base_dir) catch {};
+    fs.deleteTreeAbsolute(base_dir) catch {};
+    try fs.makeDirAbsolute(base_dir);
+    defer fs.deleteTreeAbsolute(base_dir) catch {};
 
     var sup = try Supervisor.initForTest(allocator);
     defer {
@@ -2233,8 +2235,8 @@ test "supervisor: Supervisor: SWITCH with no devices returns no-devices" {
     };
 
     const resp_fds = try testSocketpair();
-    defer posix.close(resp_fds[0]);
-    defer posix.close(resp_fds[1]);
+    defer compat_io.closeFd(resp_fds[0]);
+    defer compat_io.closeFd(resp_fds[1]);
 
     sup.handleSwitch(resp_fds[0], "fps", null);
 
@@ -2668,8 +2670,8 @@ test "supervisor: Supervisor: status shows suspended state" {
 
     // Create a control socket for status test
     const resp_fds = try testSocketpair();
-    defer posix.close(resp_fds[0]);
-    defer posix.close(resp_fds[1]);
+    defer compat_io.closeFd(resp_fds[0]);
+    defer compat_io.closeFd(resp_fds[1]);
     sup.ctrl_sock = .{
         .listen_fd = -1,
         .client_fds = .{ -1, -1, -1, -1 },
@@ -2717,8 +2719,8 @@ test "supervisor: Supervisor: status includes mapping name" {
     try sup.attachWithInstance("hidraw3", "usb-1-1", inst_a, map_pr);
 
     const resp_fds = try testSocketpair();
-    defer posix.close(resp_fds[0]);
-    defer posix.close(resp_fds[1]);
+    defer compat_io.closeFd(resp_fds[0]);
+    defer compat_io.closeFd(resp_fds[1]);
     sup.ctrl_sock = .{
         .listen_fd = -1,
         .client_fds = .{ -1, -1, -1, -1 },
@@ -2753,8 +2755,8 @@ test "supervisor: Supervisor: status shows (none) when no mapping loaded" {
     try sup.attachWithInstance("hidraw3", "usb-1-1", inst_a, null);
 
     const resp_fds = try testSocketpair();
-    defer posix.close(resp_fds[0]);
-    defer posix.close(resp_fds[1]);
+    defer compat_io.closeFd(resp_fds[0]);
+    defer compat_io.closeFd(resp_fds[1]);
     sup.ctrl_sock = .{
         .listen_fd = -1,
         .client_fds = .{ -1, -1, -1, -1 },
@@ -2815,7 +2817,7 @@ test "supervisor: Supervisor: inotify debounce coalescing with real timerfd" {
     var sup = try Supervisor.initForTest(allocator);
 
     // Create a real timerfd to test armDebounce logic
-    sup.debounce_fd = posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch {
+    sup.debounce_fd = compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch {
         return;
     };
     defer sup.deinit();
@@ -2848,8 +2850,8 @@ test "supervisor: initInotify: non-existent config dir returns disabled" {
     // validates the return structure. The key invariant: no fd leak.
     const result = initInotify(allocator);
     if (result.inotify_fd >= 0) {
-        posix.close(result.inotify_fd);
-        posix.close(result.debounce_fd);
+        compat_io.closeFd(result.inotify_fd);
+        compat_io.closeFd(result.debounce_fd);
         allocator.free(result.config_dir.?);
     } else {
         try testing.expectEqual(@as(posix.fd_t, -1), result.inotify_fd);
@@ -2871,13 +2873,13 @@ test "supervisor: initInotify: watches temp directory successfully" {
     defer allocator.free(tmp_z);
 
     const rc_init = linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK);
-    const init_err = linux.E.init(rc_init);
+    const init_err = linux.errno(rc_init);
     if (init_err != .SUCCESS) return; // skip if inotify unavailable
     const in_fd: posix.fd_t = @intCast(rc_init);
-    defer posix.close(in_fd);
+    defer compat_io.closeFd(in_fd);
 
     const rc_watch = linux.inotify_add_watch(in_fd, tmp_z.ptr, linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO);
-    const watch_err = linux.E.init(rc_watch);
+    const watch_err = linux.errno(rc_watch);
     try testing.expect(watch_err == .SUCCESS);
 
     // Write a file into the watched directory
@@ -2913,33 +2915,33 @@ test "supervisor: Supervisor.serve: control socket accepts client and responds t
     }.run, .{ &sup, tmp_path });
 
     // Give serve a moment to enter poll
-    std.Thread.sleep(10 * std.time.ns_per_ms);
+    compat_io.sleep(10 * std.time.ns_per_ms);
 
     // Connect client socket
-    const client_fd = posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch {
+    const client_fd = compat_io.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch {
         // Signal stop and clean up
         const val: [8]u8 = @bitCast(@as(u64, 1));
-        _ = posix.write(sup.stop_fd, &val) catch {};
+        _ = compat_io.writeFd(sup.stop_fd, &val) catch {};
         serve_thread.join();
         sup.deinit();
         return;
     };
-    defer posix.close(client_fd);
+    defer compat_io.closeFd(client_fd);
 
     var addr: linux.sockaddr.un = .{ .family = posix.AF.UNIX, .path = undefined };
     @memset(&addr.path, 0);
     @memcpy(addr.path[0..sock_path.len], sock_path);
-    posix.connect(client_fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)) catch {
+    compat_io.connect(client_fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un)) catch {
         const val: [8]u8 = @bitCast(@as(u64, 1));
-        _ = posix.write(sup.stop_fd, &val) catch {};
+        _ = compat_io.writeFd(sup.stop_fd, &val) catch {};
         serve_thread.join();
         sup.deinit();
         return;
     };
 
     // Send STATUS command
-    _ = posix.write(client_fd, "STATUS\n") catch {};
-    std.Thread.sleep(20 * std.time.ns_per_ms);
+    _ = compat_io.writeFd(client_fd, "STATUS\n") catch {};
+    compat_io.sleep(20 * std.time.ns_per_ms);
 
     // Read response
     var resp_buf: [256]u8 = undefined;
@@ -2951,7 +2953,7 @@ test "supervisor: Supervisor.serve: control socket accepts client and responds t
 
     // Signal stop
     const val: [8]u8 = @bitCast(@as(u64, 1));
-    _ = posix.write(sup.stop_fd, &val) catch {};
+    _ = compat_io.writeFd(sup.stop_fd, &val) catch {};
     serve_thread.join();
     sup.deinit();
 }
@@ -3029,14 +3031,14 @@ test "supervisor: issue #136: STATUS -> default_mapping lookup -> handleSwitch s
     defer parsed_dev.deinit();
 
     const base_dir = "/tmp/padctl_supervisor_test_issue136";
-    std.fs.deleteTreeAbsolute(base_dir) catch {};
-    try std.fs.makeDirAbsolute(base_dir);
-    defer std.fs.deleteTreeAbsolute(base_dir) catch {};
+    fs.deleteTreeAbsolute(base_dir) catch {};
+    try fs.makeDirAbsolute(base_dir);
+    defer fs.deleteTreeAbsolute(base_dir) catch {};
 
     const mapping_path = try std.fmt.allocPrint(allocator, "{s}/foo.toml", .{base_dir});
     defer allocator.free(mapping_path);
     {
-        const f = try std.fs.createFileAbsolute(mapping_path, .{});
+        const f = try fs.createFileAbsolute(mapping_path, .{});
         f.close();
     }
 
@@ -3055,8 +3057,8 @@ test "supervisor: issue #136: STATUS -> default_mapping lookup -> handleSwitch s
     };
 
     const resp_fds = try testSocketpair();
-    defer posix.close(resp_fds[0]);
-    defer posix.close(resp_fds[1]);
+    defer compat_io.closeFd(resp_fds[0]);
+    defer compat_io.closeFd(resp_fds[1]);
 
     var mock = try MockDeviceIO.init(allocator, &.{});
     defer mock.deinit();
@@ -3161,21 +3163,21 @@ test "supervisor: lookupChordMappingName: deterministic order when two profiles 
 
     const base = "/tmp/padctl_test_chord_lookup_order";
     const map_dir = base ++ "/mappings";
-    std.fs.deleteTreeAbsolute(base) catch {};
-    try std.fs.makeDirAbsolute(base);
-    try std.fs.makeDirAbsolute(map_dir);
-    defer std.fs.deleteTreeAbsolute(base) catch {};
+    fs.deleteTreeAbsolute(base) catch {};
+    try fs.makeDirAbsolute(base);
+    try fs.makeDirAbsolute(map_dir);
+    defer fs.deleteTreeAbsolute(base) catch {};
 
     // Write "zebra" first (would win under raw enumerate order).
     const zebra_path = map_dir ++ "/zebra.toml";
     const alpha_path = map_dir ++ "/alpha.toml";
     {
-        const f = try std.fs.createFileAbsolute(zebra_path, .{});
+        const f = try fs.createFileAbsolute(zebra_path, .{});
         defer f.close();
         try f.writeAll("chord_index = 1\n");
     }
     {
-        const f = try std.fs.createFileAbsolute(alpha_path, .{});
+        const f = try fs.createFileAbsolute(alpha_path, .{});
         defer f.close();
         try f.writeAll("chord_index = 1\n");
     }

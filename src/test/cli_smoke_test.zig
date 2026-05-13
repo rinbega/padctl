@@ -1,4 +1,6 @@
 // cli_smoke_test: assert the produced binary (zig-out/bin/padctl) behaves correctly.
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 // Skips gracefully if the binary is absent (e.g. isolated test run without prior build).
 
 const std = @import("std");
@@ -8,8 +10,8 @@ const build_options = @import("build_options");
 const BIN = "zig-out/bin/padctl";
 const DUALSENSE = "devices/sony/dualsense.toml";
 
-fn run(allocator: std.mem.Allocator, argv: []const []const u8) !std.process.Child.RunResult {
-    return std.process.Child.run(.{
+fn run(allocator: std.mem.Allocator, argv: []const []const u8) !compat_process.Child.RunResult {
+    return compat_process.Child.run(.{
         .allocator = allocator,
         .argv = argv,
         .max_output_bytes = 64 * 1024,
@@ -17,7 +19,7 @@ fn run(allocator: std.mem.Allocator, argv: []const []const u8) !std.process.Chil
 }
 
 fn binExists() bool {
-    std.fs.cwd().access(BIN, .{}) catch return false;
+    fs.cwd().access(BIN, .{}) catch return false;
     return true;
 }
 
@@ -54,7 +56,7 @@ test "smoke: padctl --help exits 0 and lists all subcommands" {
 
 test "smoke: padctl --validate dualsense exits 0 with OK" {
     if (!binExists()) return error.SkipZigTest;
-    std.fs.cwd().access(DUALSENSE, .{}) catch return error.SkipZigTest;
+    fs.cwd().access(DUALSENSE, .{}) catch return error.SkipZigTest;
     const allocator = testing.allocator;
     const result = try run(allocator, &.{ BIN, "--validate", DUALSENSE });
     defer allocator.free(result.stdout);

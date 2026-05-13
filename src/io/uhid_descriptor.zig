@@ -47,6 +47,7 @@
 //!     outside the 32-bit signed range HID item encoding supports).
 
 const std = @import("std");
+const fs = @import("compat_fs");
 const uhid = @import("uhid.zig");
 const device = @import("../config/device.zig");
 const state_mod = @import("../core/state.zig");
@@ -218,7 +219,7 @@ pub const UhidDescriptorBuilder = struct {
     /// configurations (force_feedback but no input collections) ARE
     /// permitted and will produce a valid descriptor.
     pub fn buildFromOutput(allocator: std.mem.Allocator, out: device.OutputConfig) BuildError![]u8 {
-        var buf = std.ArrayList(u8){};
+        var buf = std.ArrayList(u8).empty;
         errdefer buf.deinit(allocator);
 
         // --- Application Collection prologue ---
@@ -456,7 +457,7 @@ pub const UhidDescriptorBuilder = struct {
         allocator: std.mem.Allocator,
         imu_cfg: device.ImuConfig,
     ) BuildError![]u8 {
-        var buf = std.ArrayList(u8){};
+        var buf = std.ArrayList(u8).empty;
         errdefer buf.deinit(allocator);
 
         const accel_range: [2]i64 = imu_cfg.accel_range orelse .{ -32768, 32767 };
@@ -531,7 +532,7 @@ pub const UhidDescriptorBuilder = struct {
         _ = cfg;
         _ = ffb_cfg;
 
-        var buf = std.ArrayList(u8){};
+        var buf = std.ArrayList(u8).empty;
         errdefer buf.deinit(allocator);
 
         // --- Joystick application preamble ---
@@ -1504,7 +1505,7 @@ test "descriptor: matches golden fixture for Steam Deck output" {
     const desc = try UhidDescriptorBuilder.buildFromOutput(alloc, out);
     defer alloc.free(desc);
 
-    const golden = try std.fs.cwd().readFileAlloc(
+    const golden = try fs.cwd().readFileAlloc(
         alloc,
         "src/test/fixtures/golden/steam_deck_hid_descriptor.bin",
         65536,
@@ -2143,7 +2144,7 @@ fn hidItemSize(prefix: u8) u8 {
 
 test "golden invariants: Steam Deck HID descriptor parses as balanced HID 1.11 item stream" {
     const alloc = testing.allocator;
-    const bytes = try std.fs.cwd().readFileAlloc(
+    const bytes = try fs.cwd().readFileAlloc(
         alloc,
         "src/test/fixtures/golden/steam_deck_hid_descriptor.bin",
         65536,

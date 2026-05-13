@@ -16,6 +16,7 @@
 //!   capture direction since they test the init + forwarder callback path.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const builtin = @import("builtin");
 const testing = std.testing;
@@ -131,7 +132,7 @@ fn writeUhidOutputEvent(fd: posix.fd_t, payload: []const u8) !void {
     const sz = @min(payload.len, uhid.UHID_DATA_MAX);
     @memcpy(ev[4..][0..sz], payload[0..sz]);
     std.mem.writeInt(u16, ev[4 + 4096 ..][0..2], @intCast(sz), .little);
-    _ = try posix.write(fd, &ev);
+    _ = try compat_io.writeFd(fd, &ev);
 }
 
 // Read and decode a UHID_CREATE2 event from a pipe read-end.
@@ -169,14 +170,14 @@ test "wave6_pidff: end-to-end UHID_OUTPUT → hidraw forward (Set Effect / Effec
     const allocator = testing.allocator;
 
     // uhid_fds: read-end → UhidDevice; write-end → test injects UHID_OUTPUT.
-    const uhid_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(uhid_fds[0]);
-    defer posix.close(uhid_fds[1]);
+    const uhid_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(uhid_fds[0]);
+    defer compat_io.closeFd(uhid_fds[1]);
 
     // hidraw_fds: write-end → FfbForwarder; read-end → test asserts bytes.
-    const hidraw_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(hidraw_fds[0]);
-    defer posix.close(hidraw_fds[1]);
+    const hidraw_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(hidraw_fds[0]);
+    defer compat_io.closeFd(hidraw_fds[1]);
 
     const cfg = uhid.Config{
         .vid = 0x11FF,
@@ -278,15 +279,15 @@ test "wave6_pidff: VID/PID clone passes through to UHID_CREATE2" {
 
     // primary_fds[1] → DeviceInstance (write-end for UHID_CREATE2); fds[0] read by test.
     // Owned by DeviceInstance; do NOT defer-close fds[1].
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
 
-    const imu_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(imu_fds[0]);
+    const imu_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(imu_fds[0]);
 
-    const hidraw_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(hidraw_fds[0]);
-    defer posix.close(hidraw_fds[1]);
+    const hidraw_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(hidraw_fds[0]);
+    defer compat_io.closeFd(hidraw_fds[1]);
 
     const parsed = try device_mod.parseString(allocator, TOML_MOZA_CLONE);
     defer parsed.deinit();
@@ -326,13 +327,13 @@ test "wave6_pidff: physical hidraw EAGAIN → drops_eagain incremented" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const uhid_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(uhid_fds[0]);
-    defer posix.close(uhid_fds[1]);
+    const uhid_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(uhid_fds[0]);
+    defer compat_io.closeFd(uhid_fds[1]);
 
-    const hidraw_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(hidraw_fds[0]);
-    defer posix.close(hidraw_fds[1]);
+    const hidraw_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(hidraw_fds[0]);
+    defer compat_io.closeFd(hidraw_fds[1]);
 
     const cfg = uhid.Config{
         .vid = 0x11FF,
@@ -354,7 +355,7 @@ test "wave6_pidff: physical hidraw EAGAIN → drops_eagain incremented" {
     const chunk = [_]u8{0xFF} ** 4096;
     var filled: usize = 0;
     while (filled < 128 * 1024) {
-        const n = posix.write(hidraw_fds[1], &chunk) catch break;
+        const n = compat_io.writeFd(hidraw_fds[1], &chunk) catch break;
         filled += n;
     }
 
@@ -372,12 +373,12 @@ test "wave6_pidff: physical hidraw close → forwarder disabled" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const uhid_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(uhid_fds[0]);
-    defer posix.close(uhid_fds[1]);
+    const uhid_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(uhid_fds[0]);
+    defer compat_io.closeFd(uhid_fds[1]);
 
-    const hidraw_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(hidraw_fds[0]);
+    const hidraw_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(hidraw_fds[0]);
     // hidraw_fds[1] is closed mid-test; do NOT defer a second close.
 
     const cfg = uhid.Config{
@@ -409,7 +410,7 @@ test "wave6_pidff: physical hidraw close → forwarder disabled" {
     try testing.expectEqual(@as(u64, 1), fwd.writes_total);
 
     // Close physical hidraw write-end; next forward must set state=.disabled.
-    posix.close(hidraw_fds[1]);
+    compat_io.closeFd(hidraw_fds[1]);
 
     try writeUhidOutputEvent(uhid_fds[1], &[_]u8{ 0x01, 0x43 });
     _ = try drainAndForward(dev, &fwd, &uhid_buf);
@@ -424,11 +425,11 @@ test "wave6_pidff: no force_feedback block → no FfbForwarder wired (TP35)" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
 
-    const imu_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(imu_fds[0]);
+    const imu_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(imu_fds[0]);
 
     const TOML_NO_FFB =
         \\[device]
@@ -486,15 +487,15 @@ test "wave6_pidff: clone_vid_pid=false uses daemon identity (0xFADE:0xC001)" {
     if (builtin.os.tag != .linux) return error.SkipZigTest;
     const allocator = testing.allocator;
 
-    const primary_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(primary_fds[0]);
+    const primary_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(primary_fds[0]);
 
-    const imu_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(imu_fds[0]);
+    const imu_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(imu_fds[0]);
 
-    const hidraw_fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(hidraw_fds[0]);
-    defer posix.close(hidraw_fds[1]);
+    const hidraw_fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(hidraw_fds[0]);
+    defer compat_io.closeFd(hidraw_fds[1]);
 
     const parsed = try device_mod.parseString(allocator, TOML_NO_CLONE);
     defer parsed.deinit();

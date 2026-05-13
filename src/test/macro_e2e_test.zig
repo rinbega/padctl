@@ -2,6 +2,7 @@
 // Covers: multi-device parallel, macro playback, pause_for_release, hot-reload, layer macro cleanup.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const testing = std.testing;
 const posix = std.posix;
 
@@ -399,7 +400,7 @@ test "macro: hot-reload — updateMapping swaps config; next apply uses new mapp
     var w: usize = 0;
     while (w < 1000) : (w += 1) {
         if (@atomicLoad(?*mapping.MappingConfig, &inst.pending_mapping, .acquire) == null) break;
-        std.Thread.sleep(1 * std.time.ns_per_ms);
+        compat_io.sleep(1 * std.time.ns_per_ms);
     }
 
     inst.stop();

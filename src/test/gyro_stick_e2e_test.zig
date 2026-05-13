@@ -2,6 +2,7 @@
 // All tests drive Mapper directly; no real fds or devices needed.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const testing = std.testing;
 
 const h = @import("helpers.zig");
@@ -53,9 +54,9 @@ test "gyro_stick: FF rumble — UinputDevice ff_effects play → correct FfEvent
     const allocator = testing.allocator;
 
     // Simulate: ff_effects[3] populated, EV_FF play code=3 value=1 → FfEvent
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     const BUTTON_COUNT = @typeInfo(ButtonId).@"enum".fields.len;
     var dev = uinput.UinputDevice{
@@ -70,7 +71,7 @@ test "gyro_stick: FF rumble — UinputDevice ff_effects play → correct FfEvent
         @cInclude("linux/input-event-codes.h");
     });
     const ev = c.input_event{ .type = c.EV_FF, .code = 3, .value = 1, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
 
     const ff = (try dev.pollFf()) orelse return error.NoFfEvent;
     try testing.expectEqual(@as(u16, 0xff00), ff.strong);
@@ -95,9 +96,9 @@ test "gyro_stick: FF rumble — UinputDevice ff_effects play → correct FfEvent
 }
 
 test "gyro_stick: FF erase — after ff_effects cleared, play returns zeros" {
-    const pfds = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(pfds[0]);
-    defer std.posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     const BUTTON_COUNT = @typeInfo(ButtonId).@"enum".fields.len;
     var dev = uinput.UinputDevice{
@@ -113,7 +114,7 @@ test "gyro_stick: FF erase — after ff_effects cleared, play returns zeros" {
         @cInclude("linux/input-event-codes.h");
     });
     const ev = c.input_event{ .type = c.EV_FF, .code = 1, .value = 1, .time = std.mem.zeroes(c.timeval) };
-    _ = try std.posix.write(pfds[1], std.mem.asBytes(&ev));
+    _ = try compat_io.writeFd(pfds[1], std.mem.asBytes(&ev));
 
     const ff = (try dev.pollFf()) orelse return error.NoFfEvent;
     try testing.expectEqual(@as(u16, 0), ff.strong);
@@ -321,12 +322,12 @@ test "e2e: dt_ms scaling — 4 frames@4ms == 1 frame@16ms (right stick mouse)" {
     , allocator);
     defer ctx.deinit();
 
-    const tfd4 = try std.posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
-    defer std.posix.close(tfd4);
+    const tfd4 = try compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
+    defer compat_io.closeFd(tfd4);
     var m4 = try Mapper.init(&ctx.parsed.value, tfd4, allocator);
     defer m4.deinit();
-    const tfd16 = try std.posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
-    defer std.posix.close(tfd16);
+    const tfd16 = try compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
+    defer compat_io.closeFd(tfd16);
     var m16 = try Mapper.init(&ctx.parsed.value, tfd16, allocator);
     defer m16.deinit();
 
@@ -428,9 +429,9 @@ test "e2e: FF rumble pipeline — EventLoop routes FfEvent → DeviceIO.write co
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(ff_pipe[0]);
-    defer std.posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_device_toml);
@@ -464,8 +465,8 @@ test "e2e: FF rumble pipeline — EventLoop routes FfEvent → DeviceIO.write co
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
-    _ = try std.posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(20 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(20 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -488,9 +489,9 @@ test "e2e: FF stop (value=0) — EventLoop routes zero FfEvent → all-zero byte
     const dev = mock_dev.deviceIO();
     try loop.addDevice(dev);
 
-    const ff_pipe = try std.posix.pipe2(.{ .NONBLOCK = true });
-    defer std.posix.close(ff_pipe[0]);
-    defer std.posix.close(ff_pipe[1]);
+    const ff_pipe = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(ff_pipe[0]);
+    defer compat_io.closeFd(ff_pipe[1]);
     try loop.addUinputFf(ff_pipe[0]);
 
     const parsed = try device_mod.parseString(allocator, ff_device_toml);
@@ -525,8 +526,8 @@ test "e2e: FF stop (value=0) — EventLoop routes zero FfEvent → all-zero byte
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
-    _ = try std.posix.write(ff_pipe[1], &[_]u8{1});
-    std.Thread.sleep(20 * std.time.ns_per_ms);
+    _ = try compat_io.writeFd(ff_pipe[1], &[_]u8{1});
+    compat_io.sleep(20 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 

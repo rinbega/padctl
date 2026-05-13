@@ -122,10 +122,15 @@ const AnalysisResult = analyse.AnalysisResult;
 
 fn emitToString(result: AnalysisResult, info: DeviceInfo) ![]u8 {
     const allocator = testing.allocator;
-    var buf = std.ArrayList(u8).init(allocator);
-    errdefer buf.deinit();
-    try emitToml(result, info, allocator, buf.writer());
-    return buf.toOwnedSlice();
+    var buf: std.ArrayList(u8) = .empty;
+    var writer: std.Io.Writer.Allocating = .fromArrayList(allocator, &buf);
+    errdefer {
+        buf = writer.toArrayList();
+        buf.deinit(allocator);
+    }
+    try emitToml(result, info, allocator, &writer.writer);
+    buf = writer.toArrayList();
+    return buf.toOwnedSlice(allocator);
 }
 
 const test_info = DeviceInfo{ .name = "Test Pad", .vid = 0x045e, .pid = 0x028e, .interface_id = 0 };

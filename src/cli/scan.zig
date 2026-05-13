@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const posix = std.posix;
 const linux = std.os.linux;
 const ioctl = @import("../io/ioctl_constants.zig");
@@ -35,7 +37,7 @@ pub const ScanEntry = struct {
 /// Enumerate /dev/hidrawN, match against *.toml with interface filtering.
 /// Caller owns result; call freeEntries() when done.
 pub fn scan(allocator: std.mem.Allocator, config_dir: []const u8) ![]ScanEntry {
-    var entries: std.ArrayList(ScanEntry) = .{};
+    var entries: std.ArrayList(ScanEntry) = .empty;
     errdefer {
         for (entries.items) |e| freeEntry(allocator, e);
         entries.deinit(allocator);
@@ -47,7 +49,7 @@ pub fn scan(allocator: std.mem.Allocator, config_dir: []const u8) ![]ScanEntry {
         var path_buf: [32]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/dev/hidraw{d}", .{i}) catch continue;
 
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch |err| switch (err) {
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch |err| switch (err) {
             error.FileNotFound => continue,
             error.AccessDenied => {
                 if (!access_denied_hint_shown) {
@@ -61,7 +63,7 @@ pub fn scan(allocator: std.mem.Allocator, config_dir: []const u8) ![]ScanEntry {
                 continue;
             },
         };
-        defer posix.close(fd);
+        defer compat_io.closeFd(fd);
 
         var info: ioctl.HidrawDevinfo = undefined;
         if (linux.ioctl(fd, ioctl.HIDIOCGRAWINFO, @intFromPtr(&info)) != 0) {
@@ -134,17 +136,17 @@ pub fn scan(allocator: std.mem.Allocator, config_dir: []const u8) ![]ScanEntry {
 }
 
 fn findConfig(allocator: std.mem.Allocator, config_dir: []const u8, vid: u16, pid: u16, iface_id: ?u8) ![]const u8 {
-    var dir = if (std.fs.path.isAbsolute(config_dir))
-        try std.fs.openDirAbsolute(config_dir, .{ .iterate = true })
+    var dir = if (fs.path.isAbsolute(config_dir))
+        try fs.openDirAbsolute(config_dir, .{ .iterate = true })
     else
-        try std.fs.cwd().openDir(config_dir, .{ .iterate = true });
+        try fs.cwd().openDir(config_dir, .{ .iterate = true });
     defer dir.close();
     return findConfigInDir(allocator, dir, config_dir, vid, pid, iface_id);
 }
 
 fn findConfigInDir(
     allocator: std.mem.Allocator,
-    dir: std.fs.Dir,
+    dir: fs.Dir,
     dir_path: []const u8,
     vid: u16,
     pid: u16,
@@ -191,7 +193,7 @@ fn findConfigInDir(
 /// true = config has interface constraint and iface_id matches,
 /// false = config has interface constraint but iface_id doesn't match.
 fn tomlMatchesVidPid(allocator: std.mem.Allocator, path: []const u8, vid: u16, pid: u16, iface_id: ?u8) !??bool {
-    const content = try std.fs.cwd().readFileAlloc(allocator, path, 256 * 1024);
+    const content = try fs.cwd().readFileAlloc(allocator, path, 256 * 1024);
     defer allocator.free(content);
     const info = (try toml_extract.extractDeviceVidPid(allocator, content)) orelse return null;
     toml_extract.freeDeviceInfo(allocator, info);
@@ -211,14 +213,14 @@ fn configHasInterfaceId(content: []const u8, target: u8) ?bool {
         const after = content[idx + marker.len ..];
         var lines = std.mem.splitScalar(u8, after, '\n');
         while (lines.next()) |line| {
-            const trimmed = std.mem.trimLeft(u8, line, " \t");
+            const trimmed = compat_io.trimLeft(u8, line, " \t");
             if (trimmed.len == 0) continue;
             if (trimmed[0] == '[') break; // next section
             if (trimmed[0] == '#') continue;
             if (!std.mem.startsWith(u8, trimmed, "id")) continue;
-            const rest = std.mem.trimLeft(u8, trimmed["id".len..], " \t");
+            const rest = compat_io.trimLeft(u8, trimmed["id".len..], " \t");
             if (rest.len == 0 or rest[0] != '=') continue;
-            const val_str = std.mem.trimLeft(u8, rest[1..], " \t");
+            const val_str = compat_io.trimLeft(u8, rest[1..], " \t");
             var end: usize = 0;
             while (end < val_str.len and std.ascii.isDigit(val_str[end])) end += 1;
             if (end == 0) continue;
@@ -256,7 +258,7 @@ pub fn extractHexField(content: []const u8, key: []const u8) ?u16 {
 
         // Skip matches inside comments or mid-line (key must be at line start)
         const line_start = if (std.mem.lastIndexOf(u8, content[0..idx], "\n")) |nl| nl + 1 else 0;
-        const prefix = std.mem.trimLeft(u8, content[line_start..idx], " \t");
+        const prefix = compat_io.trimLeft(u8, content[line_start..idx], " \t");
         if (prefix.len > 0) continue;
 
         var p = pos;
@@ -299,7 +301,7 @@ fn padRight(buf: []u8, s: []const u8, width: usize) []const u8 {
 }
 
 pub fn run(allocator: std.mem.Allocator, config_dirs: []const []const u8, writer: anytype) !void {
-    var all_entries: std.ArrayList(ScanEntry) = .{};
+    var all_entries: std.ArrayList(ScanEntry) = .empty;
     defer {
         for (all_entries.items) |e| freeEntry(allocator, e);
         all_entries.deinit(allocator);
@@ -308,7 +310,7 @@ pub fn run(allocator: std.mem.Allocator, config_dirs: []const []const u8, writer
     // When the user explicitly passes --config-dir, treat a missing path as
     // a hard error so the failure isn't silently masked as "no devices found".
     if (config_dirs.len == 1) {
-        std.fs.accessAbsolute(config_dirs[0], .{}) catch |err| switch (err) {
+        fs.accessAbsolute(config_dirs[0], .{}) catch |err| switch (err) {
             error.FileNotFound => {
                 std.log.warn("scan: config dir '{s}' not found", .{config_dirs[0]});
                 return err;
@@ -373,7 +375,7 @@ pub fn run(allocator: std.mem.Allocator, config_dirs: []const []const u8, writer
         padRight(pad[path_w + vidpid_w .. pad_total], "NAME", name_w),
         "CONFIG",
     });
-    try writer.writeByteNTimes('-', path_w + 1 + vidpid_w + 1 + name_w + 1 + 24);
+    try writer.splatByteAll('-', path_w + 1 + vidpid_w + 1 + name_w + 1 + 24);
     try writer.writeByte('\n');
 
     var unmatched: usize = 0;
@@ -511,7 +513,7 @@ test "scan: freeEntries: empty slice is a no-op" {
 
 test "scan: run: explicit single missing config dir surfaces FileNotFound" {
     var buf: [256]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const dirs = [_][]const u8{"/nonexistent/padctl/devices/path/for/test"};
     try std.testing.expectError(error.FileNotFound, run(std.testing.allocator, &dirs, fbs.writer()));
 }

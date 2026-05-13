@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const posix = std.posix;
 const linux = std.os.linux;
 
@@ -12,14 +14,14 @@ pub const ControlSocket = struct {
     path: []const u8,
     allocator: std.mem.Allocator,
 
-    pub const InitError = posix.SocketError || posix.BindError || posix.ListenError || std.fs.Dir.MakeError || std.mem.Allocator.Error || error{ AlreadyRunning, ChmodFailed, PathTooLong };
+    pub const InitError = anyerror;
 
     pub fn init(allocator: std.mem.Allocator, path: []const u8) InitError!ControlSocket {
         const path_z = try allocator.dupeZ(u8, path);
         defer allocator.free(path_z);
 
-        const dir = std.fs.path.dirname(path) orelse "/run";
-        std.fs.makeDirAbsolute(dir) catch |err| switch (err) {
+        const dir = fs.path.dirname(path) orelse "/run";
+        fs.makeDirAbsolute(dir) catch |err| switch (err) {
             error.PathAlreadyExists => {},
             else => return err,
         };
@@ -27,33 +29,33 @@ pub const ControlSocket = struct {
         // Probe: if a live daemon owns the socket, refuse to start.
         // Skip for over-length paths (PathTooLong will be returned below).
         if (path_z.len < @as(usize, @typeInfo(@TypeOf(@as(linux.sockaddr.un, undefined).path)).array.len)) probe: {
-            const probe_fd = posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch break :probe;
-            defer posix.close(probe_fd);
+            const probe_fd = compat_io.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch break :probe;
+            defer compat_io.closeFd(probe_fd);
             var probe_addr: linux.sockaddr.un = .{ .family = posix.AF.UNIX, .path = undefined };
             @memset(&probe_addr.path, 0);
             @memcpy(probe_addr.path[0..path_z.len], path_z[0..path_z.len]);
-            posix.connect(probe_fd, @ptrCast(&probe_addr), @sizeOf(linux.sockaddr.un)) catch break :probe;
+            compat_io.connect(probe_fd, @ptrCast(&probe_addr), @sizeOf(linux.sockaddr.un)) catch break :probe;
             return error.AlreadyRunning;
         }
 
         // Unlink stale socket
-        std.fs.deleteFileAbsolute(path) catch {};
+        fs.deleteFileAbsolute(path) catch {};
 
-        const fd = try posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK, 0);
-        errdefer posix.close(fd);
+        const fd = try compat_io.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK, 0);
+        errdefer compat_io.closeFd(fd);
 
         var addr: linux.sockaddr.un = .{ .family = posix.AF.UNIX, .path = undefined };
         @memset(&addr.path, 0);
         if (path_z.len > addr.path.len - 1) return error.PathTooLong;
         @memcpy(addr.path[0..path_z.len], path_z[0..path_z.len]);
 
-        try posix.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un));
-        errdefer std.fs.deleteFileAbsolute(path) catch {};
+        try compat_io.bind(fd, @ptrCast(&addr), @sizeOf(linux.sockaddr.un));
+        errdefer fs.deleteFileAbsolute(path) catch {};
 
         const rc = linux.chmod(path_z.ptr, 0o666);
-        if (linux.E.init(rc) != .SUCCESS) return error.ChmodFailed;
+        if (linux.errno(rc) != .SUCCESS) return error.ChmodFailed;
 
-        try posix.listen(fd, 4);
+        try compat_io.listen(fd, 4);
 
         const path_owned = try allocator.dupe(u8, path);
 
@@ -69,13 +71,13 @@ pub const ControlSocket = struct {
     pub fn deinit(self: *ControlSocket) void {
         for (&self.client_fds) |*cfd| {
             if (cfd.* >= 0) {
-                posix.close(cfd.*);
+                compat_io.closeFd(cfd.*);
                 cfd.* = -1;
             }
         }
         self.client_count = 0;
-        posix.close(self.listen_fd);
-        std.fs.deleteFileAbsolute(self.path) catch {};
+        compat_io.closeFd(self.listen_fd);
+        fs.deleteFileAbsolute(self.path) catch {};
         self.allocator.free(self.path);
     }
 
@@ -95,10 +97,10 @@ pub const ControlSocket = struct {
     }
 
     pub fn acceptClient(self: *ControlSocket) void {
-        const cfd = posix.accept(self.listen_fd, null, null, posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK) catch return;
+        const cfd = compat_io.accept(self.listen_fd, null, null, posix.SOCK.CLOEXEC | posix.SOCK.NONBLOCK) catch return;
         if (self.client_count >= MAX_CLIENTS) {
-            _ = posix.write(cfd, "ERR too-many-clients\n") catch {};
-            posix.close(cfd);
+            _ = compat_io.writeFd(cfd, "ERR too-many-clients\n") catch {};
+            compat_io.closeFd(cfd);
             return;
         }
         for (&self.client_fds) |*slot| {
@@ -108,13 +110,13 @@ pub const ControlSocket = struct {
                 return;
             }
         }
-        posix.close(cfd);
+        compat_io.closeFd(cfd);
     }
 
     pub fn removeClient(self: *ControlSocket, fd: posix.fd_t) void {
         for (&self.client_fds) |*slot| {
             if (slot.* == fd) {
-                posix.close(fd);
+                compat_io.closeFd(fd);
                 slot.* = -1;
                 self.client_count -= 1;
                 return;
@@ -136,7 +138,7 @@ pub const ControlSocket = struct {
     }
 
     pub fn sendResponse(_: *ControlSocket, fd: posix.fd_t, msg: []const u8) void {
-        _ = posix.write(fd, msg) catch {};
+        _ = compat_io.writeFd(fd, msg) catch {};
     }
 };
 
@@ -164,7 +166,7 @@ pub const Command = struct {
 };
 
 pub fn parseCommand(raw: []const u8) Command {
-    const line = std.mem.trimRight(u8, raw, "\r\n");
+    const line = compat_io.trimRight(u8, raw, "\r\n");
     if (line.len == 0) return .{ .tag = .unknown };
 
     var it = std.mem.tokenizeScalar(u8, line, ' ');
@@ -348,11 +350,11 @@ fn testSocketpair() ![2]posix.fd_t {
 
 test "control_socket: ControlSocket: socketpair read/write" {
     const fds = try testSocketpair();
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     // Write a command from client side
-    _ = try posix.write(fds[1], "SWITCH fps\n");
+    _ = try compat_io.writeFd(fds[1], "SWITCH fps\n");
 
     // Read from server side
     var buf: [BUF_SIZE]u8 = undefined;
@@ -371,7 +373,7 @@ test "control_socket: ControlSocket: init creates socket at exact full path" {
     defer allocator.free(root);
 
     // Use a short name to stay well within the 107-char Unix socket path limit
-    const socket_path = try std.fs.path.join(allocator, &.{ root, "t.sock" });
+    const socket_path = try fs.path.join(allocator, &.{ root, "t.sock" });
     defer allocator.free(socket_path);
 
     var cs = ControlSocket.init(allocator, socket_path) catch |err| {
@@ -382,7 +384,7 @@ test "control_socket: ControlSocket: init creates socket at exact full path" {
     defer cs.deinit();
 
     // The socket file must exist at the EXACT full path (not truncated).
-    try std.fs.accessAbsolute(socket_path, .{});
+    try fs.accessAbsolute(socket_path, .{});
 }
 
 test "control_socket: ControlSocket: init returns AlreadyRunning when daemon is live" {
@@ -393,7 +395,7 @@ test "control_socket: ControlSocket: init returns AlreadyRunning when daemon is 
     const root = try tmp.dir.realpathAlloc(allocator, ".");
     defer allocator.free(root);
 
-    const socket_path = try std.fs.path.join(allocator, &.{ root, "live.sock" });
+    const socket_path = try fs.path.join(allocator, &.{ root, "live.sock" });
     defer allocator.free(socket_path);
 
     var cs = ControlSocket.init(allocator, socket_path) catch |err| {
@@ -413,7 +415,7 @@ test "control_socket: ControlSocket: init succeeds after previous daemon exits" 
     const root = try tmp.dir.realpathAlloc(allocator, ".");
     defer allocator.free(root);
 
-    const socket_path = try std.fs.path.join(allocator, &.{ root, "stale.sock" });
+    const socket_path = try fs.path.join(allocator, &.{ root, "stale.sock" });
     defer allocator.free(socket_path);
 
     {
@@ -446,7 +448,7 @@ test "control_socket: ControlSocket: init rejects overly long unix socket path" 
     defer allocator.free(leaf);
     @memset(leaf, 'a');
 
-    const socket_path = try std.fs.path.join(allocator, &.{ run_dir, leaf });
+    const socket_path = try fs.path.join(allocator, &.{ run_dir, leaf });
     defer allocator.free(socket_path);
 
     try testing.expectError(error.PathTooLong, ControlSocket.init(allocator, socket_path));

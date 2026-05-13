@@ -1,4 +1,5 @@
 //! ADR-015 Stage 1 acceptance-criterion test: verify that two UHID-backed
+const fs = @import("compat_fs");
 //! evdev nodes created with the same `uniq` string return byte-identical
 //! values from `EVIOCGUNIQ`. SDL's `GetSensor()` pairs main-pad and IMU by
 //! strcmp-equal uniq strings, so this is the CI-equivalent signal for the
@@ -27,6 +28,7 @@
 //! environments red by default.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const builtin = @import("builtin");
 const posix = std.posix;
 const linux = std.os.linux;
@@ -41,7 +43,7 @@ const cleanup = @import("uhid_test_cleanup.zig");
 const SHARED_UNIQ = "padctl/uniq-pair-test-0";
 
 fn requireUhid() bool {
-    const v = std.posix.getenv("PADCTL_TEST_REQUIRE_UHID") orelse return false;
+    const v = compat_io.getenv("PADCTL_TEST_REQUIRE_UHID") orelse return false;
     return std.mem.eql(u8, v, "1") or std.mem.eql(u8, v, "true");
 }
 
@@ -57,11 +59,11 @@ fn reportMissingUhid(reason: []const u8) error{ SkipZigTest, UhidAccessRequired 
 }
 
 fn waitForEvdevNode(vid: u16, pid: u16, uniq: []const u8, timeout_ms: u32) !?[64]u8 {
-    const start = std.time.milliTimestamp();
+    const start = compat_io.milliTimestamp();
     const deadline = start + @as(i64, @intCast(timeout_ms));
-    while (std.time.milliTimestamp() < deadline) {
+    while (compat_io.milliTimestamp() < deadline) {
         if (try findEvdevByUniq(vid, pid, uniq)) |path| return path;
-        std.Thread.sleep(20 * std.time.ns_per_ms);
+        compat_io.sleep(20 * std.time.ns_per_ms);
     }
     return null;
 }
@@ -72,7 +74,7 @@ fn findEvdevByUniq(vid: u16, pid: u16, expect_uniq: []const u8) !?[64]u8 {
     // This avoids opening host hardware (keyboards, the user's real gamepad,
     // active evdev grabs by padctl/Steam) which on kernel 6.18 can block in
     // evdev_release / input_flush_device during close() and deadlock the test.
-    var dir = std.fs.openDirAbsolute("/sys/class/input", .{ .iterate = true }) catch return null;
+    var dir = fs.openDirAbsolute("/sys/class/input", .{ .iterate = true }) catch return null;
     defer dir.close();
     var it = dir.iterate();
     while (try it.next()) |entry| {
@@ -81,7 +83,7 @@ fn findEvdevByUniq(vid: u16, pid: u16, expect_uniq: []const u8) !?[64]u8 {
         // Read /sys/class/input/eventN/device/uevent — contains "PRODUCT=bus/vid/pid/ver".
         var uevent_path_buf: [128]u8 = undefined;
         const uevent_path = std.fmt.bufPrint(&uevent_path_buf, "/sys/class/input/{s}/device/uevent", .{entry.name}) catch continue;
-        const uevent_file = std.fs.openFileAbsolute(uevent_path, .{}) catch continue;
+        const uevent_file = fs.openFileAbsolute(uevent_path, .{}) catch continue;
         defer uevent_file.close();
         var uevent_buf: [4096]u8 = undefined;
         const uevent_len = uevent_file.readAll(&uevent_buf) catch continue;
@@ -92,8 +94,8 @@ fn findEvdevByUniq(vid: u16, pid: u16, expect_uniq: []const u8) !?[64]u8 {
         // Matches by VID/PID — now open only this single device to verify uniq.
         var path_buf: [64]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/dev/input/{s}", .{entry.name}) catch continue;
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
-        defer posix.close(fd);
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+        defer compat_io.closeFd(fd);
 
         var uniq_buf: [64]u8 = std.mem.zeroes([64]u8);
         const rc = linux.ioctl(fd, ioctl_constants.EVIOCGUNIQ(uniq_buf.len), @intFromPtr(&uniq_buf));
@@ -129,8 +131,8 @@ fn sysfsProductMatches(uevent: []const u8, vid: u16, pid: u16) bool {
 }
 
 fn readUniqFromEvdevPath(path: []const u8) ![]u8 {
-    const fd = try posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
-    defer posix.close(fd);
+    const fd = try posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
+    defer compat_io.closeFd(fd);
 
     var buf: [64]u8 = std.mem.zeroes([64]u8);
     const rc = linux.ioctl(fd, ioctl_constants.EVIOCGUNIQ(buf.len), @intFromPtr(&buf));
@@ -188,8 +190,8 @@ fn EVIOCGBIT(ev: u8, len: u14) u32 {
 }
 
 fn readKeyBitmap(path: []const u8) ![KEY_BYTES]u8 {
-    const fd = try posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
-    defer posix.close(fd);
+    const fd = try posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
+    defer compat_io.closeFd(fd);
 
     var key_bits: [KEY_BYTES]u8 = std.mem.zeroes([KEY_BYTES]u8);
     const rc = linux.ioctl(fd, EVIOCGBIT(EV_KEY_CODE, @intCast(key_bits.len)), @intFromPtr(&key_bits));
@@ -198,8 +200,8 @@ fn readKeyBitmap(path: []const u8) ![KEY_BYTES]u8 {
 }
 
 fn readAbsBitmap(path: []const u8) ![ABS_BYTES]u8 {
-    const fd = try posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
-    defer posix.close(fd);
+    const fd = try posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
+    defer compat_io.closeFd(fd);
 
     var abs_bits: [ABS_BYTES]u8 = std.mem.zeroes([ABS_BYTES]u8);
     const rc = linux.ioctl(fd, EVIOCGBIT(EV_ABS_CODE, @intCast(abs_bits.len)), @intFromPtr(&abs_bits));
@@ -270,7 +272,7 @@ test "uhid: EVIOCGUNIQ returns identical strings on a paired main-pad + IMU (ADR
         error.SkipZigTest => return reportMissingUhid("openUhid returned SkipZigTest"),
         else => |e| return e,
     };
-    posix.close(probe);
+    compat_io.closeFd(probe);
 
     const MAIN_VID: u16 = 0xFADE;
     const MAIN_PID: u16 = 0xC001;
@@ -290,7 +292,7 @@ test "uhid: EVIOCGUNIQ returns identical strings on a paired main-pad + IMU (ADR
     defer {
         cleanup.unregisterUhidFd(main_fd);
         uhid.uhidDestroy(main_fd);
-        posix.close(main_fd);
+        compat_io.closeFd(main_fd);
     }
     try sendCreateWithUniq(main_fd, MAIN_VID, MAIN_PID, "padctl-main", SHARED_UNIQ, &MAIN_DESCRIPTOR);
 
@@ -299,7 +301,7 @@ test "uhid: EVIOCGUNIQ returns identical strings on a paired main-pad + IMU (ADR
     defer {
         cleanup.unregisterUhidFd(imu_fd);
         uhid.uhidDestroy(imu_fd);
-        posix.close(imu_fd);
+        compat_io.closeFd(imu_fd);
     }
     try sendCreateWithUniq(imu_fd, IMU_VID, IMU_PID, "padctl-imu", SHARED_UNIQ, imu_desc);
 
@@ -404,7 +406,7 @@ fn sendCreateWithUniq(
     var buf: [uhid.UHID_EVENT_SIZE]u8 = std.mem.zeroes([uhid.UHID_EVENT_SIZE]u8);
     const copy_len = @min(bytes.len, uhid.UHID_EVENT_SIZE);
     @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-    _ = try posix.write(fd, &buf);
+    _ = try compat_io.writeFd(fd, &buf);
 }
 
 test "uhid: EVIOCGUNIQ ioctl constructor round-trips the size field" {

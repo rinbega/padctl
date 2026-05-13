@@ -1,4 +1,7 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 const user_config_mod = @import("../../config/user_config.zig");
 const config_device = @import("../../config/device.zig");
 const plan_mod = @import("plan.zig");
@@ -29,17 +32,17 @@ pub fn stdinPrompt(
     existing_map: []const u8,
     proposed_map: []const u8,
 ) PromptResult {
-    _ = std.posix.write(std.posix.STDERR_FILENO, "\nConflict: ") catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, config_path) catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, "\n  existing: \"") catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, device_name) catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, "\" -> \"") catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, existing_map) catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, "\"\n  proposed: \"") catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, device_name) catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, "\" -> \"") catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, proposed_map) catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, "\"\n  [k]eep existing / [o]verwrite with backup / [a]bort (default: k): ") catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\nConflict: ") catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, config_path) catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\n  existing: \"") catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, device_name) catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\" -> \"") catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, existing_map) catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\"\n  proposed: \"") catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, device_name) catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\" -> \"") catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, proposed_map) catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\"\n  [k]eep existing / [o]verwrite with backup / [a]bort (default: k): ") catch {};
 
     var buf: [16]u8 = undefined;
     const n = std.posix.read(std.posix.STDIN_FILENO, &buf) catch 0;
@@ -57,7 +60,7 @@ pub fn findMappingsSourceDir(allocator: std.mem.Allocator, self_dir: []const u8,
     if (dirExistsAbsolute(sibling)) return try allocator.dupe(u8, sibling);
 
     var parent = self_dir;
-    while (std.fs.path.dirname(parent)) |next| {
+    while (fs.path.dirname(parent)) |next| {
         parent = next;
         const candidate = try std.fmt.allocPrint(allocator, "{s}/mappings", .{parent});
         defer allocator.free(candidate);
@@ -65,7 +68,7 @@ pub fn findMappingsSourceDir(allocator: std.mem.Allocator, self_dir: []const u8,
         if (std.mem.eql(u8, parent, "/")) break;
     }
 
-    const cwd = cwd_override orelse try std.process.getCwdAlloc(allocator);
+    const cwd = cwd_override orelse try compat_process.getCwdAlloc(allocator);
     defer if (cwd_override == null) allocator.free(cwd);
     const cwd_candidate = try std.fmt.allocPrint(allocator, "{s}/mappings", .{cwd});
     defer allocator.free(cwd_candidate);
@@ -83,10 +86,10 @@ pub fn installMapping(allocator: std.mem.Allocator, name: []const u8, destdir: [
     defer allocator.free(src_nested);
 
     const src_path: []const u8 = blk: {
-        if (std.fs.accessAbsolute(src_flat, .{})) |_| {
+        if (fs.accessAbsolute(src_flat, .{})) |_| {
             break :blk src_flat;
         } else |_| {}
-        if (std.fs.accessAbsolute(src_nested, .{})) |_| {
+        if (fs.accessAbsolute(src_nested, .{})) |_| {
             break :blk src_nested;
         } else |_| {}
         return error.FileNotFound;
@@ -100,17 +103,17 @@ pub fn installMapping(allocator: std.mem.Allocator, name: []const u8, destdir: [
     defer allocator.free(target_path);
 
     if (!force) {
-        if (std.fs.accessAbsolute(target_path, .{})) |_| {
+        if (fs.accessAbsolute(target_path, .{})) |_| {
             return;
         } else |_| {}
     }
 
     {
-        var src_f = try std.fs.openFileAbsolute(src_path, .{});
+        var src_f = try fs.openFileAbsolute(src_path, .{});
         defer src_f.close();
         const data = try src_f.readToEndAlloc(allocator, 1 << 20);
         defer allocator.free(data);
-        var dst_f = try std.fs.createFileAbsolute(target_path, .{ .truncate = true });
+        var dst_f = try fs.createFileAbsolute(target_path, .{ .truncate = true });
         defer dst_f.close();
         try dst_f.writeAll(data);
     }
@@ -124,7 +127,7 @@ pub fn findDeviceNameForMapping(
     mapping_name: []const u8,
     devices_dir: []const u8,
 ) !?[]const u8 {
-    var dir = std.fs.cwd().openDir(devices_dir, .{ .iterate = true }) catch return null;
+    var dir = fs.cwd().openDir(devices_dir, .{ .iterate = true }) catch return null;
     defer dir.close();
 
     var walker = try dir.walk(allocator);
@@ -145,16 +148,16 @@ pub fn findDeviceNameForMapping(
         if (match_count == 1) {
             match_path = try allocator.dupe(u8, entry.path);
         } else {
-            _ = std.posix.write(std.posix.STDERR_FILENO, "error: multiple device configs match mapping '") catch {};
-            _ = std.posix.write(std.posix.STDERR_FILENO, mapping_name) catch {};
-            _ = std.posix.write(std.posix.STDERR_FILENO, "', skipping binding\n") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: multiple device configs match mapping '") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, mapping_name) catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, "', skipping binding\n") catch {};
             return null;
         }
     }
 
     if (match_count == 0 or match_path == null) return null;
 
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path_buf: [fs.max_path_bytes]u8 = undefined;
     const full_path = try std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ devices_dir, match_path.? });
     const parsed = config_device.parseFile(allocator, full_path) catch return null;
     defer parsed.deinit();
@@ -182,9 +185,9 @@ pub fn writeBinding(
 
     var existing = user_config_mod.loadFromDir(allocator, etc_dir) catch |err| switch (err) {
         error.MalformedConfig => {
-            _ = std.posix.write(std.posix.STDERR_FILENO, "error: ") catch {};
-            _ = std.posix.write(std.posix.STDERR_FILENO, config_path) catch {};
-            _ = std.posix.write(std.posix.STDERR_FILENO, " is malformed — fix or remove it before installing bindings\n") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: ") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, config_path) catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, " is malformed — fix or remove it before installing bindings\n") catch {};
             return error.MalformedConfig;
         },
     };
@@ -223,7 +226,7 @@ pub fn writeBinding(
         backupFile(allocator, config_path) catch |err| {
             var errbuf: [256]u8 = undefined;
             const msg = std.fmt.bufPrint(&errbuf, "error: cannot create backup of {s}: {}, aborting overwrite\n", .{ config_path, err }) catch "error: backup failed, aborting\n";
-            _ = std.posix.write(std.posix.STDERR_FILENO, msg) catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, msg) catch {};
             return err;
         };
     }
@@ -269,7 +272,7 @@ pub fn writeBinding(
 /// Copy `path` to `path.bak.YYYYMMDD-HHMMSS`. Returns an error if the backup
 /// cannot be created — caller must abort the overwrite.
 pub fn backupFile(allocator: std.mem.Allocator, file_path: []const u8) !void {
-    const now = std.time.timestamp();
+    const now = compat_io.timestamp();
     const epoch_secs: std.time.epoch.EpochSeconds = .{ .secs = @intCast(now) };
     const day = epoch_secs.getEpochDay().calculateYearDay();
     const year_day = day.calculateMonthDay();
@@ -286,9 +289,9 @@ pub fn backupFile(allocator: std.mem.Allocator, file_path: []const u8) !void {
     });
     defer allocator.free(bak_path);
 
-    const data = try std.fs.cwd().readFileAlloc(allocator, file_path, 256 * 1024);
+    const data = try fs.cwd().readFileAlloc(allocator, file_path, 256 * 1024);
     defer allocator.free(data);
-    var f = try std.fs.createFileAbsolute(bak_path, .{ .truncate = true });
+    var f = try fs.createFileAbsolute(bak_path, .{ .truncate = true });
     defer f.close();
     try f.writeAll(data);
 
@@ -305,17 +308,17 @@ pub fn installMappings(
     const mappings_src = findMappingsSourceDir(allocator, self_dir, null) catch null;
     defer if (mappings_src) |path| allocator.free(path);
     if (mappings_src == null) {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "error: mappings directory not found near executable or current working directory\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: mappings directory not found near executable or current working directory\n") catch {};
         return true;
     }
     var failed = false;
     for (plan.opts.mappings) |mapping_name| {
         installMapping(allocator, mapping_name, plan.opts.destdir, mappings_src.?, plan.opts.force_mapping) catch |err| {
-            _ = std.posix.write(std.posix.STDERR_FILENO, "error: mapping '") catch {};
-            _ = std.posix.write(std.posix.STDERR_FILENO, mapping_name) catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: mapping '") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, mapping_name) catch {};
             var errbuf: [256]u8 = undefined;
             const msg = std.fmt.bufPrint(&errbuf, "' not installed: {}\n", .{err}) catch "' not installed\n";
-            _ = std.posix.write(std.posix.STDERR_FILENO, msg) catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, msg) catch {};
             failed = true;
             continue;
         };
@@ -333,7 +336,7 @@ pub fn installBindings(
     const devices_src = udev.findDevicesSourceDir(allocator, self_dir, null) catch null;
     defer if (devices_src) |path| allocator.free(path);
     if (devices_src == null) {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "error: devices directory not found, cannot resolve device bindings\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: devices directory not found, cannot resolve device bindings\n") catch {};
         return true;
     }
     var failed = false;
@@ -343,20 +346,20 @@ pub fn installBindings(
         if (device_name) |name| {
             const mode: ConflictMode = if (plan.opts.force_binding)
                 .force
-            else if (std.posix.isatty(std.posix.STDIN_FILENO))
+            else if (compat_io.isatty(std.posix.STDIN_FILENO))
                 .interactive
             else
                 .skip;
             writeBinding(allocator, plan.opts.destdir, name, mapping_name, mode, stdinPrompt) catch |err| {
                 var errbuf: [256]u8 = undefined;
                 const msg = std.fmt.bufPrint(&errbuf, "error: could not write binding for \"{s}\": {}\n", .{ mapping_name, err }) catch "error: binding write failed\n";
-                _ = std.posix.write(std.posix.STDERR_FILENO, msg) catch {};
+                _ = compat_io.writeFd(std.posix.STDERR_FILENO, msg) catch {};
                 failed = true;
             };
         } else {
-            _ = std.posix.write(std.posix.STDERR_FILENO, "error: no device config found for mapping '") catch {};
-            _ = std.posix.write(std.posix.STDERR_FILENO, mapping_name) catch {};
-            _ = std.posix.write(std.posix.STDERR_FILENO, "', binding not written\n") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: no device config found for mapping '") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, mapping_name) catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, "', binding not written\n") catch {};
             failed = true;
         }
     }

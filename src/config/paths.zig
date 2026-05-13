@@ -1,12 +1,14 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const Allocator = std.mem.Allocator;
 
 /// Returns $XDG_CONFIG_HOME/padctl, or ~/.config/padctl. Caller frees.
 pub fn userConfigDir(allocator: Allocator) ![]u8 {
-    if (std.posix.getenv("XDG_CONFIG_HOME")) |xdg| {
+    if (compat_io.getenv("XDG_CONFIG_HOME")) |xdg| {
         return std.fmt.allocPrint(allocator, "{s}/padctl", .{xdg});
     }
-    const home = std.posix.getenv("HOME") orelse return error.NoHomeDir;
+    const home = compat_io.getenv("HOME") orelse return error.NoHomeDir;
     return std.fmt.allocPrint(allocator, "{s}/.config/padctl", .{home});
 }
 
@@ -35,9 +37,9 @@ pub fn dataDir() []const u8 {
 pub fn stateDir(allocator: Allocator) ![]u8 {
     return resolveStateDir(
         allocator,
-        std.posix.getenv("STATE_DIRECTORY"),
-        std.posix.getenv("XDG_STATE_HOME"),
-        std.posix.getenv("HOME"),
+        compat_io.getenv("STATE_DIRECTORY"),
+        compat_io.getenv("XDG_STATE_HOME"),
+        compat_io.getenv("HOME"),
     );
 }
 
@@ -109,7 +111,7 @@ pub fn findConfig(allocator: Allocator, name: []const u8, dirs: []const []const 
     for (dirs) |dir| {
         const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, name });
         errdefer allocator.free(path);
-        std.fs.accessAbsolute(path, .{}) catch {
+        fs.accessAbsolute(path, .{}) catch {
             allocator.free(path);
             continue;
         };
@@ -122,7 +124,7 @@ pub fn findConfig(allocator: Allocator, name: []const u8, dirs: []const []const 
 
 test "userConfigDir: falls back to HOME/.config/padctl" {
     const allocator = std.testing.allocator;
-    const home = std.posix.getenv("HOME") orelse return error.SkipZigTest;
+    const home = compat_io.getenv("HOME") orelse return error.SkipZigTest;
     const dir = try userConfigDir(allocator);
     defer allocator.free(dir);
     const expected = try std.fmt.allocPrint(allocator, "{s}/.config/padctl", .{home});
@@ -133,12 +135,12 @@ test "userConfigDir: falls back to HOME/.config/padctl" {
 test "userConfigDir: no SUDO_USER branch" {
     // Verify SUDO_USER is not consulted: the function must use $HOME directly.
     const allocator = std.testing.allocator;
-    const home = std.posix.getenv("HOME") orelse return error.SkipZigTest;
+    const home = compat_io.getenv("HOME") orelse return error.SkipZigTest;
     const dir = try userConfigDir(allocator);
     defer allocator.free(dir);
     try std.testing.expect(std.mem.startsWith(u8, dir, home));
     try std.testing.expect(std.mem.endsWith(u8, dir, "/.config/padctl") or
-        std.posix.getenv("XDG_CONFIG_HOME") != null);
+        compat_io.getenv("XDG_CONFIG_HOME") != null);
 }
 
 test "resolveDeviceConfigDirs: returns three entries" {
@@ -166,7 +168,7 @@ test "resolveDeviceConfigDirs: priority order" {
     // user dir must contain .config/padctl or $XDG_CONFIG_HOME
     try std.testing.expect(
         std.mem.indexOf(u8, dirs[0], ".config/padctl") != null or
-            std.posix.getenv("XDG_CONFIG_HOME") != null,
+            compat_io.getenv("XDG_CONFIG_HOME") != null,
     );
     try std.testing.expectEqualStrings("/etc/padctl/devices", dirs[1]);
     try std.testing.expectEqualStrings("/usr/share/padctl/devices", dirs[2]);
@@ -183,14 +185,14 @@ test "findConfig: returns path when file exists" {
     const allocator = std.testing.allocator;
 
     const tmp_dir = "/tmp/padctl_xdg_test_findconfig";
-    std.fs.makeDirAbsolute(tmp_dir) catch |e| switch (e) {
+    fs.makeDirAbsolute(tmp_dir) catch |e| switch (e) {
         error.PathAlreadyExists => {},
         else => return e,
     };
-    defer std.fs.deleteTreeAbsolute(tmp_dir) catch {};
+    defer fs.deleteTreeAbsolute(tmp_dir) catch {};
 
     const file_path = tmp_dir ++ "/test.toml";
-    const f = try std.fs.createFileAbsolute(file_path, .{});
+    const f = try fs.createFileAbsolute(file_path, .{});
     f.close();
 
     const dirs = [_][]const u8{tmp_dir};

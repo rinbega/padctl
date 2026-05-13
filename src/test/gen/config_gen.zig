@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const device = @import("../../config/device.zig");
 const mapping = @import("../../config/mapping.zig");
 const state = @import("../../core/state.zig");
@@ -15,7 +16,7 @@ const transforms = [_][]const u8{ "negate", "abs", "scale(0,255)", "clamp(-128,1
 const button_names = [_][]const u8{ "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start", "Select", "Home", "LS", "RS", "DPadUp", "DPadDown", "DPadLeft", "DPadRight", "M1", "M2", "M3", "M4" };
 
 pub fn randomDeviceConfig(rng: std.Random, buf: []u8) []const u8 {
-    var fbs = std.io.fixedBufferStream(buf);
+    var fbs = compat_io.fixedBufferStream(buf);
     const w = fbs.writer();
     const vid = rng.intRangeAtMost(u16, 0x1000, 0xFFFF);
     const pid = rng.intRangeAtMost(u16, 0x1000, 0xFFFF);
@@ -142,7 +143,7 @@ const dpad_modes = [_][]const u8{ "arrows", "gamepad" };
 const stick_modes = [_][]const u8{ "gamepad", "mouse", "scroll" };
 
 pub fn randomMappingConfig(rng: std.Random, buf: []u8) []const u8 {
-    var fbs = std.io.fixedBufferStream(buf);
+    var fbs = compat_io.fixedBufferStream(buf);
     const w = fbs.writer();
 
     // Track whether macro target is used (gap 3)
@@ -272,7 +273,7 @@ pub fn generateCompatibleMapping(rng: std.Random, cfg: *const device.DeviceConfi
 
     if (btn_names.len < 2) return randomMappingConfig(rng, buf);
 
-    var fbs = std.io.fixedBufferStream(buf);
+    var fbs = compat_io.fixedBufferStream(buf);
     const w = fbs.writer();
     var needs_macro = false;
 

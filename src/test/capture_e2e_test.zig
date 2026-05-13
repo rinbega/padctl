@@ -1,4 +1,5 @@
 // Capture E2E tests: analyse, TOML skeleton generation, debug render.
+const compat_io = @import("compat_io");
 // Split from phase3_e2e_test.zig (T1-T3).
 
 const std = @import("std");
@@ -159,7 +160,7 @@ test "capture: emitToml — contains [device], [[report]], [report.fields]" {
 
     const info = DeviceInfo{ .name = "Test Device", .vid = 0x37d7, .pid = 0x2401, .interface_id = 0 };
 
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
     try toml_gen_mod.emitToml(result, info, allocator, buf.writer(allocator));
 
@@ -176,7 +177,7 @@ test "capture: emitToml — contains [device], [[report]], [report.fields]" {
 
 test "capture: renderFrame — ANSI sequences present" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const gs = GamepadState{};
     try render_mod.renderFrame(fbs.writer(), &gs, &[_]u8{}, false, .{}, .raw);
     const out = fbs.getWritten();
@@ -185,7 +186,7 @@ test "capture: renderFrame — ANSI sequences present" {
 
 test "capture: renderFrame — correct axis values rendered" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     var gs = GamepadState{};
     gs.ax = -1234;
     gs.ry = 5678;
@@ -201,8 +202,8 @@ test "capture: renderFrame — correct axis values rendered" {
 test "capture: renderFrame — pressed button differs from released" {
     var buf_on: [8192]u8 = undefined;
     var buf_off: [8192]u8 = undefined;
-    var fbs_on = std.io.fixedBufferStream(&buf_on);
-    var fbs_off = std.io.fixedBufferStream(&buf_off);
+    var fbs_on = compat_io.fixedBufferStream(&buf_on);
+    var fbs_off = compat_io.fixedBufferStream(&buf_off);
 
     var gs_on = GamepadState{};
     gs_on.buttons = @as(u64, 1) << @as(u6, @intCast(@intFromEnum(ButtonId.A)));

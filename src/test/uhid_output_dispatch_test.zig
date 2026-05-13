@@ -8,6 +8,7 @@
 //! Uses pipe2 fixtures — no /dev/uhid required.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const builtin = @import("builtin");
 const testing = std.testing;
@@ -33,7 +34,7 @@ fn writeUhidOutputEvent(fd: posix.fd_t, payload: []const u8) !void {
     const sz = @min(payload.len, uhid.UHID_DATA_MAX);
     @memcpy(ev[4..][0..sz], payload[0..sz]);
     std.mem.writeInt(u16, ev[4 + 4096 ..][0..2], @intCast(sz), .little);
-    _ = try posix.write(fd, &ev);
+    _ = try compat_io.writeFd(fd, &ev);
 }
 
 // Simple callback counter for tests.
@@ -55,8 +56,8 @@ test "uhid_output_dispatch: callback fires on UHID_OUTPUT when backend=uhid kind
 
     // pipe2: read-end is given to UhidDevice (dev reads from it);
     // write-end is used by the test to inject synthetic events.
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[1]);
 
     const cfg = uhid.Config{
         .vid = 0xFADE,
@@ -89,7 +90,7 @@ test "uhid_output_dispatch: callback fires on UHID_OUTPUT when backend=uhid kind
     try testing.expectEqual(@as(u32, 1), cb_ctx.calls);
     try testing.expectEqual(@as(u8, 0x01), cb_ctx.last_report_id);
 
-    posix.close(fds[0]);
+    compat_io.closeFd(fds[0]);
 }
 
 test "uhid_output_dispatch: no callback → drain is silent no-op" {
@@ -97,8 +98,8 @@ test "uhid_output_dispatch: no callback → drain is silent no-op" {
 
     const alloc = testing.allocator;
 
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[1]);
 
     const cfg = uhid.Config{
         .vid = 0xFADE,
@@ -125,7 +126,7 @@ test "uhid_output_dispatch: no callback → drain is silent no-op" {
         // no panic, no assertion failure
     }
 
-    posix.close(fds[0]);
+    compat_io.closeFd(fds[0]);
 }
 
 test "uhid_output_dispatch: multiple events drain in order" {
@@ -133,8 +134,8 @@ test "uhid_output_dispatch: multiple events drain in order" {
 
     const alloc = testing.allocator;
 
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[1]);
 
     const cfg = uhid.Config{
         .vid = 0xFADE,
@@ -168,7 +169,7 @@ test "uhid_output_dispatch: multiple events drain in order" {
     try testing.expectEqual(@as(u32, 3), cb_ctx.calls);
     try testing.expectEqual(@as(u8, 0x0B), cb_ctx.last_report_id);
 
-    posix.close(fds[0]);
+    compat_io.closeFd(fds[0]);
 }
 
 test "uhid_output_dispatch: clearOutputCallback stops invocation" {
@@ -176,8 +177,8 @@ test "uhid_output_dispatch: clearOutputCallback stops invocation" {
 
     const alloc = testing.allocator;
 
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[1]);
 
     const cfg = uhid.Config{
         .vid = 0xFADE,
@@ -208,5 +209,5 @@ test "uhid_output_dispatch: clearOutputCallback stops invocation" {
 
     try testing.expectEqual(@as(u32, 0), cb_ctx.calls);
 
-    posix.close(fds[0]);
+    compat_io.closeFd(fds[0]);
 }

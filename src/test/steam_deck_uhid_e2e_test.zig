@@ -24,6 +24,7 @@
 //! `processReport` calls below pass `2` as the interface id.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const builtin = @import("builtin");
 const testing = std.testing;
 const posix = std.posix;
@@ -119,7 +120,7 @@ test "steam_deck_uhid_end_to_end: simulator → hidraw → interpreter" {
     defer sim.destroy();
 
     const hidraw_fd = sim.openHidraw() catch return error.SkipZigTest;
-    defer posix.close(hidraw_fd);
+    defer compat_io.closeFd(hidraw_fd);
 
     var gen = steam_deck.ReportGenerator{};
     gen.acceptModeSwitch();

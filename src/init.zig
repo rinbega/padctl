@@ -1,10 +1,11 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const DeviceIO = @import("io/device_io.zig").DeviceIO;
 const device_mod = @import("config/device.zig");
 
 /// Parse a hex string like "5aa5 0102 03" into bytes (skipping spaces).
 pub fn parseHexBytes(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
-    var out = std.ArrayList(u8){};
+    var out = std.ArrayList(u8).empty;
     defer out.deinit(allocator);
 
     var i: usize = 0;
@@ -34,7 +35,7 @@ fn sendAndWaitPrefix(device: DeviceIO, bytes: []const u8, prefix: []const u8, re
     @memcpy(pad_buf[0..copy_len], bytes[0..copy_len]);
     try device.write(pad_buf[0..@min(send_len, pad_buf.len)]);
     if (prefix.len == 0) {
-        std.Thread.sleep(20 * std.time.ns_per_ms);
+        compat_io.sleep(20 * std.time.ns_per_ms);
         return;
     }
     var read_buf: [64]u8 = undefined;
@@ -42,13 +43,13 @@ fn sendAndWaitPrefix(device: DeviceIO, bytes: []const u8, prefix: []const u8, re
     while (attempt < retries) : (attempt += 1) {
         const n = device.read(&read_buf) catch |err| switch (err) {
             error.Again => {
-                std.Thread.sleep(10 * std.time.ns_per_ms);
+                compat_io.sleep(10 * std.time.ns_per_ms);
                 continue;
             },
             else => return err,
         };
         if (std.mem.startsWith(u8, read_buf[0..n], prefix)) return;
-        std.Thread.sleep(10 * std.time.ns_per_ms);
+        compat_io.sleep(10 * std.time.ns_per_ms);
     }
     return error.InitFailed;
 }

@@ -1,4 +1,7 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 const posix = std.posix;
 const linux = std.os.linux;
 
@@ -37,7 +40,7 @@ const Cli = struct {
 };
 
 fn parseArgs(allocator: std.mem.Allocator) !Cli {
-    var args = try std.process.argsWithAllocator(allocator);
+    var args = try compat_process.argsWithAllocator(allocator);
     defer args.deinit();
     _ = args.next();
 
@@ -92,7 +95,7 @@ fn printHelp() void {
         \\  --help, -h               Show this help
         \\
     ;
-    _ = posix.write(posix.STDOUT_FILENO, help) catch 0;
+    _ = compat_io.writeFd(posix.STDOUT_FILENO, help) catch 0;
 }
 
 // Record frames from hidraw fd until signalfd fires or duration elapses.
@@ -110,16 +113,16 @@ fn record(
     _ = linux.sigprocmask(linux.SIG.BLOCK, &mask, null);
     const sfd = linux.signalfd(-1, &mask, linux.SFD.CLOEXEC);
     if (@as(isize, @bitCast(sfd)) < 0) return error.SignalfdFailed;
-    defer posix.close(@intCast(sfd));
+    defer compat_io.closeFd(@intCast(sfd));
 
-    const deadline_ns = std.time.nanoTimestamp() + @as(i128, duration_s) * std.time.ns_per_s;
+    const deadline_ns = compat_io.nanoTimestamp() + @as(i128, duration_s) * std.time.ns_per_s;
 
     std.log.info("Recording — press controls on the device, Ctrl+C or wait {d}s to stop", .{duration_s});
 
     var read_buf: [256]u8 = undefined;
 
     while (true) {
-        const now = std.time.nanoTimestamp();
+        const now = compat_io.nanoTimestamp();
         if (now >= deadline_ns) break;
 
         const remaining_ms: i64 = @intCast(@divTrunc(deadline_ns - now, std.time.ns_per_ms));
@@ -138,7 +141,7 @@ fn record(
             const nb = posix.read(fd, &read_buf) catch break;
             if (nb == 0) break;
 
-            const ts_us: u64 = @intCast(@divTrunc(std.time.nanoTimestamp(), 1000));
+            const ts_us: u64 = @intCast(@divTrunc(compat_io.nanoTimestamp(), 1000));
             const buf = try allocator.dupe(u8, read_buf[0..nb]);
             try frame_bufs.append(allocator, buf);
             try frames.append(allocator, .{ .timestamp_us = ts_us, .data = buf });
@@ -161,7 +164,7 @@ fn queryDeviceName(allocator: std.mem.Allocator, fd: posix.fd_t) ![]u8 {
 
 /// Parse a hex string like "5aa5 0102 03" into bytes (skipping spaces).
 fn parseHexBytes(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
-    var out = std.ArrayList(u8){};
+    var out = std.ArrayList(u8).empty;
     defer out.deinit(allocator);
     var i: usize = 0;
     while (i < hex.len) {
@@ -184,10 +187,10 @@ fn sendAndAwaitPrefix(fd: posix.fd_t, bytes: []const u8, report_size: usize, pre
     const target_len = @max(bytes.len, report_size);
     if (target_len > pad_buf.len) return error.InitCommandTooLong;
     @memcpy(pad_buf[0..bytes.len], bytes);
-    _ = try posix.write(fd, pad_buf[0..target_len]);
+    _ = try compat_io.writeFd(fd, pad_buf[0..target_len]);
 
     if (prefix.len == 0) {
-        std.Thread.sleep(20 * std.time.ns_per_ms);
+        compat_io.sleep(20 * std.time.ns_per_ms);
         return;
     }
     var read_buf: [256]u8 = undefined;
@@ -196,7 +199,7 @@ fn sendAndAwaitPrefix(fd: posix.fd_t, bytes: []const u8, report_size: usize, pre
         var pfds = [_]posix.pollfd{.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }};
         const n = posix.poll(&pfds, 100) catch break;
         if (n == 0 or pfds[0].revents & posix.POLL.IN == 0) {
-            std.Thread.sleep(10 * std.time.ns_per_ms);
+            compat_io.sleep(10 * std.time.ns_per_ms);
             continue;
         }
         const nb = posix.read(fd, &read_buf) catch break;
@@ -207,7 +210,7 @@ fn sendAndAwaitPrefix(fd: posix.fd_t, bytes: []const u8, report_size: usize, pre
 
 /// Run the [device.init] sequence from a device config TOML file.
 fn runInitFromConfig(allocator: std.mem.Allocator, fd: posix.fd_t, config_path: []const u8) !void {
-    const content = try std.fs.cwd().readFileAlloc(allocator, config_path, 1024 * 1024);
+    const content = try fs.cwd().readFileAlloc(allocator, config_path, 1024 * 1024);
     defer allocator.free(content);
 
     var parser = toml.Parser(CaptureDeviceConfig).init(allocator);
@@ -243,8 +246,11 @@ fn runInitFromConfig(allocator: std.mem.Allocator, fd: posix.fd_t, config_path: 
     std.log.info("init: sent {d} commands", .{init_cfg.commands.len + @as(usize, if (init_cfg.enable != null) 1 else 0)});
 }
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+pub fn main(init_data: std.process.Init) !void {
+    fs.init(init_data.io);
+    compat_process.init(init_data);
+
+    var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -277,11 +283,11 @@ pub fn main() !void {
     };
 
     const accmode: posix.ACCMODE = if (cli.config_path != null) .RDWR else .RDONLY;
-    const fd = posix.open(device_path, .{ .ACCMODE = accmode, .NONBLOCK = true }, 0) catch |err| {
+    const fd = posix.openat(posix.AT.FDCWD, device_path, .{ .ACCMODE = accmode, .NONBLOCK = true }, 0) catch |err| {
         std.log.err("cannot open {s}: {}", .{ device_path, err });
         std.process.exit(1);
     };
-    defer posix.close(fd);
+    defer compat_io.closeFd(fd);
 
     if (cli.config_path) |cfg| {
         runInitFromConfig(allocator, fd, cfg) catch |err| {
@@ -302,9 +308,9 @@ pub fn main() !void {
     defer allocator.free(dev_name);
 
     // Record
-    var frames: std.ArrayList(Frame) = .{};
+    var frames: std.ArrayList(Frame) = .empty;
     defer frames.deinit(allocator);
-    var frame_bufs: std.ArrayList([]u8) = .{};
+    var frame_bufs: std.ArrayList([]u8) = .empty;
     defer {
         for (frame_bufs.items) |b| allocator.free(b);
         frame_bufs.deinit(allocator);
@@ -336,14 +342,14 @@ pub fn main() !void {
     // Emit TOML
     var out_buf: [4096]u8 = undefined;
     if (cli.output) |out_path| {
-        const f = try std.fs.cwd().createFile(out_path, .{});
+        const f = try fs.cwd().createFile(out_path, .{});
         defer f.close();
         var bw = f.writer(&out_buf);
         try toml_gen.emitToml(result, dev_info, allocator, &bw.interface);
         try bw.interface.flush();
         std.log.info("Written to {s}", .{out_path});
     } else {
-        const stdout = std.fs.File.stdout();
+        const stdout = fs.File.stdout();
         var bw = stdout.writer(&out_buf);
         try toml_gen.emitToml(result, dev_info, allocator, &bw.interface);
         try bw.interface.flush();

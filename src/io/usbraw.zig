@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const io = @import("device_io.zig");
 
 const builtin = @import("builtin");
@@ -14,7 +15,7 @@ const Mutex = if (builtin.sanitize_thread) struct {
     fn unlock(self: *@This()) void {
         std.debug.assert(std.c.pthread_mutex_unlock(&self.m) == .SUCCESS);
     }
-} else std.Thread.Mutex;
+} else compat_io.Mutex;
 
 pub const DeviceIO = io.DeviceIO;
 
@@ -111,9 +112,9 @@ pub const UsbrawDevice = struct {
             return error.ClaimFailed;
         }
 
-        const pipe_fds = try std.posix.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true });
-        errdefer std.posix.close(pipe_fds[0]);
-        errdefer std.posix.close(pipe_fds[1]);
+        const pipe_fds = try compat_io.pipe2(.{ .NONBLOCK = true, .CLOEXEC = true });
+        errdefer compat_io.closeFd(pipe_fds[0]);
+        errdefer compat_io.closeFd(pipe_fds[1]);
 
         const self = try alloc.create(UsbrawDevice);
         errdefer alloc.destroy(self);
@@ -156,13 +157,13 @@ pub const UsbrawDevice = struct {
 
             if (rc == c.LIBUSB_ERROR_NO_DEVICE) {
                 self.disconnected.store(true, .release);
-                _ = std.posix.write(self.pipe_w, "\x01") catch {};
+                _ = compat_io.writeFd(self.pipe_w, "\x01") catch {};
                 break;
             }
 
             if (rc == 0 and transferred > 0) {
                 self.ring.push(buf[0..@intCast(transferred)]);
-                _ = std.posix.write(self.pipe_w, "\x01") catch {};
+                _ = compat_io.writeFd(self.pipe_w, "\x01") catch {};
             }
             // LIBUSB_ERROR_TIMEOUT is normal — loop continues
         }
@@ -223,8 +224,8 @@ pub const UsbrawDevice = struct {
         const self: *UsbrawDevice = @ptrCast(@alignCast(ptr));
         self.should_stop.store(true, .release);
         self.thread.join();
-        std.posix.close(self.pipe_w);
-        std.posix.close(self.pipe_r);
+        compat_io.closeFd(self.pipe_w);
+        compat_io.closeFd(self.pipe_r);
         _ = c.libusb_release_interface(self.handle, self.interface_id);
         c.libusb_close(self.handle);
         c.libusb_exit(self.ctx);

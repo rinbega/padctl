@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const socket_client = @import("socket_client.zig");
 
@@ -7,7 +8,7 @@ pub fn run(socket_path: []const u8, writer: anytype, err_writer: anytype) u8 {
         err_writer.writeAll("error: cannot connect to padctl daemon\n") catch {};
         return 1;
     };
-    defer posix.close(fd);
+    defer compat_io.closeFd(fd);
 
     var buf: [4096]u8 = undefined;
     const resp = socket_client.sendCommand(fd, "STATUS\n", &buf) catch {
@@ -32,18 +33,18 @@ const TestServer = struct {
     response: []const u8,
 
     fn run(ctx: *@This()) void {
-        const listen_fd = posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch return;
-        defer posix.close(listen_fd);
+        const listen_fd = compat_io.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch return;
+        defer compat_io.closeFd(listen_fd);
 
         var addr: std.os.linux.sockaddr.un = .{ .family = posix.AF.UNIX, .path = undefined };
         @memset(&addr.path, 0);
         @memcpy(addr.path[0..ctx.socket_path.len], ctx.socket_path);
-        posix.bind(listen_fd, @ptrCast(&addr), @sizeOf(std.os.linux.sockaddr.un)) catch return;
-        posix.listen(listen_fd, 1) catch return;
+        compat_io.bind(listen_fd, @ptrCast(&addr), @sizeOf(std.os.linux.sockaddr.un)) catch return;
+        compat_io.listen(listen_fd, 1) catch return;
 
-        const client_fd = posix.accept(listen_fd, null, null, 0) catch return;
-        defer posix.close(client_fd);
-        _ = posix.write(client_fd, ctx.response) catch {};
+        const client_fd = compat_io.accept(listen_fd, null, null, 0) catch return;
+        defer compat_io.closeFd(client_fd);
+        _ = compat_io.writeFd(client_fd, ctx.response) catch {};
     }
 };
 
@@ -65,13 +66,13 @@ test "run: ERR response returns 1" {
     const thread = try std.Thread.spawn(.{}, TestServer.run, .{&server});
     defer thread.join();
 
-    std.Thread.sleep(10 * std.time.ns_per_ms);
+    compat_io.sleep(10 * std.time.ns_per_ms);
 
-    const rc = run(sock_path, std.io.null_writer, std.io.null_writer);
+    const rc = run(sock_path, compat_io.null_writer, compat_io.null_writer);
     try testing.expectEqual(@as(u8, 1), rc);
 }
 
 test "run: connection failure returns 1" {
-    const rc = run("/tmp/padctl-nonexistent-test.sock", std.io.null_writer, std.io.null_writer);
+    const rc = run("/tmp/padctl-nonexistent-test.sock", compat_io.null_writer, compat_io.null_writer);
     try testing.expectEqual(@as(u8, 1), rc);
 }

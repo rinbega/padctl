@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const linux = std.os.linux;
 
@@ -62,7 +63,7 @@ pub const TimerCallback = struct {
 /// Returns the current CLOCK_MONOTONIC time in nanoseconds.
 ///
 /// Scheduler deadlines and timerfd arm paths use this in preference to
-/// `std.time.nanoTimestamp()` because Zig 0.15's nanoTimestamp is backed
+/// `compat_io.nanoTimestamp()` because Zig 0.15's nanoTimestamp is backed
 /// by CLOCK_REALTIME on Linux. Since padctl's timerfds are created with
 /// CLOCK_MONOTONIC, mixing clock sources would cause auto-stop deadlines
 /// to fire early, late, or disappear whenever wall time jumps (NTP slew,
@@ -72,7 +73,7 @@ pub const TimerCallback = struct {
 /// clock_gettime(.MONOTONIC) cannot fail on any supported Linux kernel,
 /// but we defensively coerce any error to 0 rather than propagating.
 pub fn monotonicNs() i128 {
-    const ts = posix.clock_gettime(.MONOTONIC) catch return 0;
+    const ts = compat_io.clockGettime(.MONOTONIC) catch return 0;
     return @as(i128, ts.sec) * std.time.ns_per_s + @as(i128, ts.nsec);
 }
 
@@ -134,7 +135,7 @@ fn autoStopEnabled(dcfg: ?*const DeviceConfig) bool {
 /// Shows: slots=[0:INF, 1:+250ms, 3:+1200ms] or slots=[empty]
 fn fmtSchedulerSlots(slots: [rumble_scheduler_mod.MAX_EFFECTS]i128, now_ns: i128) [256]u8 {
     var buf: [256]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     const w = fbs.writer();
     w.writeAll("slots=[") catch {};
     var any = false;
@@ -198,7 +199,7 @@ fn emitRumbleFrame(
     // frame (100+ Hz during gameplay) even with nothing listening.
     if (padctl_log.shouldWriteToFile(.debug)) {
         var hex_buf: [512]u8 = undefined;
-        var hex_fbs = std.io.fixedBufferStream(&hex_buf);
+        var hex_fbs = compat_io.fixedBufferStream(&hex_buf);
         const hw = hex_fbs.writer();
         for (bytes) |b| {
             hw.print("{x:0>2} ", .{b}) catch break;
@@ -236,11 +237,11 @@ fn dispatchChordSwitch(chord_index: u8) void {
     var path_buf: [256]u8 = undefined;
     const sock_path = socket_client.resolveSocketPath(&path_buf);
     const fd = socket_client.connectToSocket(sock_path) catch return;
-    defer posix.close(fd);
+    defer compat_io.closeFd(fd);
 
     var cmd_buf: [64]u8 = undefined;
     const cmd = std.fmt.bufPrint(&cmd_buf, "CHORD_SWITCH {d}\n", .{chord_index}) catch return;
-    _ = posix.write(fd, cmd) catch return;
+    _ = compat_io.writeFd(fd, cmd) catch return;
 }
 
 pub const EventLoopContext = struct {
@@ -373,8 +374,8 @@ pub const EventLoop = struct {
         posix.sigaddset(&mask, linux.SIG.INT);
         posix.sigprocmask(linux.SIG.BLOCK, &mask, null);
 
-        const sig_fd = try posix.signalfd(-1, &mask, 0);
-        errdefer posix.close(sig_fd);
+        const sig_fd = try compat_io.signalfd(-1, &mask, 0);
+        errdefer compat_io.closeFd(sig_fd);
 
         return initWithSigFd(sig_fd);
     }
@@ -383,28 +384,28 @@ pub const EventLoop = struct {
     /// Signals are managed by the Supervisor; the EventLoop exits only via stop_pipe or disconnect.
     pub fn initManaged() !EventLoop {
         const ioctl = @import("io/ioctl_constants.zig");
-        const efd = try posix.eventfd(0, ioctl.EFD_CLOEXEC | ioctl.EFD_NONBLOCK);
-        errdefer posix.close(efd);
+        const efd = try compat_io.eventfd(0, ioctl.EFD_CLOEXEC | ioctl.EFD_NONBLOCK);
+        errdefer compat_io.closeFd(efd);
         return initWithSigFd(efd);
     }
 
     fn initWithSigFd(sig_fd: posix.fd_t) !EventLoop {
-        const pfds = try posix.pipe2(.{ .NONBLOCK = true });
+        const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
         const stop_r = pfds[0];
         const stop_w = pfds[1];
         errdefer {
-            posix.close(stop_r);
-            posix.close(stop_w);
+            compat_io.closeFd(stop_r);
+            compat_io.closeFd(stop_w);
         }
 
-        const timer_fd = try posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
-        errdefer posix.close(timer_fd);
+        const timer_fd = try compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
+        errdefer compat_io.closeFd(timer_fd);
 
-        const rumble_stop_fd = try posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
-        errdefer posix.close(rumble_stop_fd);
+        const rumble_stop_fd = try compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
+        errdefer compat_io.closeFd(rumble_stop_fd);
 
-        const macro_timer_fd = try posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
-        errdefer posix.close(macro_timer_fd);
+        const macro_timer_fd = try compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
+        errdefer compat_io.closeFd(macro_timer_fd);
 
         var loop = EventLoop{
             .pollfds = undefined,
@@ -808,16 +809,16 @@ pub const EventLoop = struct {
 
     /// Interrupt a blocking ppoll in run() from another thread.
     pub fn stop(self: *EventLoop) void {
-        _ = posix.write(self.stop_w, &[_]u8{1}) catch {};
+        _ = compat_io.writeFd(self.stop_w, &[_]u8{1}) catch {};
     }
 
     pub fn deinit(self: *EventLoop) void {
-        posix.close(self.signal_fd);
-        posix.close(self.stop_r);
-        posix.close(self.stop_w);
-        posix.close(self.timer_fd);
-        posix.close(self.rumble_stop_fd);
-        posix.close(self.macro_timer_fd);
+        compat_io.closeFd(self.signal_fd);
+        compat_io.closeFd(self.stop_r);
+        compat_io.closeFd(self.stop_w);
+        compat_io.closeFd(self.timer_fd);
+        compat_io.closeFd(self.rumble_stop_fd);
+        compat_io.closeFd(self.macro_timer_fd);
     }
 };
 
@@ -831,11 +832,11 @@ test "event_loop: monotonicNs is backed by CLOCK_MONOTONIC (not wall clock)" {
     // All scheduler deadlines and timerfd arm computations MUST come from
     // CLOCK_MONOTONIC so NTP slews, suspend/resume, and manual wall-clock
     // adjustments cannot make auto-stop deadlines fire early, late, or be
-    // lost entirely. Zig 0.15's std.time.nanoTimestamp() returns
+    // lost entirely. Zig 0.15's compat_io.nanoTimestamp() returns
     // CLOCK_REALTIME on Linux, so padctl uses this local monotonicNs()
     // helper instead. This test pins the implementation.
     const a = monotonicNs();
-    const ts = try posix.clock_gettime(.MONOTONIC);
+    const ts = try compat_io.clockGettime(.MONOTONIC);
     const mono: i128 = @as(i128, ts.sec) * std.time.ns_per_s + @as(i128, ts.nsec);
 
     // Our helper and a direct clock_gettime(.MONOTONIC) read must agree
@@ -855,9 +856,9 @@ test "event_loop: EventLoop.addUinputFf registers fd and increments fd_count" {
     var loop = try EventLoop.initManaged();
     defer loop.deinit();
 
-    const pfds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(pfds[0]);
-    defer posix.close(pfds[1]);
+    const pfds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(pfds[0]);
+    defer compat_io.closeFd(pfds[1]);
 
     try loop.addUinputFf(pfds[0]);
     // Fixed slots 0..4 are signalfd, stop_pipe, layer timer_fd,
@@ -1078,7 +1079,7 @@ test "event_loop: EventLoop timerfd: mapper.onLayerTimerExpired invoked on timer
         }
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
-    std.Thread.sleep(150 * std.time.ns_per_ms);
+    compat_io.sleep(150 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 
@@ -1154,7 +1155,7 @@ test "event_loop: EventLoop mini: device frame dispatched to interpreter and out
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
 
-    std.Thread.sleep(10 * std.time.ns_per_ms);
+    compat_io.sleep(10 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 

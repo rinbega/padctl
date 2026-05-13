@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const device = @import("../config/device.zig");
 
 pub fn generateDevicePage(
@@ -161,6 +163,18 @@ pub fn generateDevicePage(
     }
 }
 
+fn generateDevicePageToList(
+    allocator: std.mem.Allocator,
+    cfg: *const device.DeviceConfig,
+    vendor: []const u8,
+    buf: *std.ArrayList(u8),
+) !void {
+    var writer: std.Io.Writer.Allocating = .fromArrayList(allocator, buf);
+    errdefer buf.* = writer.toArrayList();
+    try generateDevicePage(cfg, vendor, &writer.writer);
+    buf.* = writer.toArrayList();
+}
+
 fn outputFilename(
     allocator: std.mem.Allocator,
     toml_path: []const u8,
@@ -168,9 +182,9 @@ fn outputFilename(
 ) ![]u8 {
     // derive vendor from directory: devices/<vendor>/model.toml -> vendor
     var vendor: []const u8 = "unknown";
-    const basename = std.fs.path.basename(toml_path);
-    const parent = std.fs.path.dirname(toml_path) orelse ".";
-    const grandparent_base = std.fs.path.basename(parent);
+    const basename = fs.path.basename(toml_path);
+    const parent = fs.path.dirname(toml_path) orelse ".";
+    const grandparent_base = fs.path.basename(parent);
     // if parent dir is not "devices" itself, use it as vendor
     if (!std.mem.eql(u8, grandparent_base, "devices") and
         !std.mem.eql(u8, grandparent_base, "."))
@@ -219,29 +233,29 @@ pub fn runDocGen(
         const cfg = &parsed.value;
 
         // derive vendor from path
-        const parent = std.fs.path.dirname(path) orelse ".";
-        const vendor = std.fs.path.basename(parent);
+        const parent = fs.path.dirname(path) orelse ".";
+        const vendor = fs.path.basename(parent);
 
         const fname = try outputFilename(allocator, path, cfg.device.name);
         defer allocator.free(fname);
 
-        const out_path = try std.fs.path.join(allocator, &.{ out_dir, fname });
+        const out_path = try fs.path.join(allocator, &.{ out_dir, fname });
         defer allocator.free(out_path);
 
         // ensure output dir exists
-        std.fs.cwd().makePath(out_dir) catch {};
+        fs.cwd().makePath(out_dir) catch {};
 
-        var buf: std.ArrayList(u8) = .{};
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
-        try generateDevicePage(cfg, vendor, buf.writer(allocator));
+        try generateDevicePageToList(allocator, cfg, vendor, &buf);
 
-        const file = try std.fs.cwd().createFile(out_path, .{});
+        const file = try fs.cwd().createFile(out_path, .{});
         defer file.close();
         try file.writeAll(buf.items);
 
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "wrote ") catch 0;
-        _ = std.posix.write(std.posix.STDOUT_FILENO, out_path) catch 0;
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch 0;
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "wrote ") catch 0;
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, out_path) catch 0;
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch 0;
     }
 }
 
@@ -295,7 +309,7 @@ test "docgen: generateDevicePage contains VID:PID" {
     const parsed = try device.parseString(allocator, test_toml);
     defer parsed.deinit();
 
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
 
     try generateDevicePage(&parsed.value, "sony", buf.writer(allocator));
@@ -309,7 +323,7 @@ test "docgen: generateDevicePage field table row count" {
     const parsed = try device.parseString(allocator, test_toml);
     defer parsed.deinit();
 
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
 
     try generateDevicePage(&parsed.value, "sony", buf.writer(allocator));
@@ -345,7 +359,7 @@ test "docgen: generateDevicePage button section row count" {
     const parsed = try device.parseString(allocator, test_toml);
     defer parsed.deinit();
 
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
 
     try generateDevicePage(&parsed.value, "sony", buf.writer(allocator));
@@ -381,7 +395,7 @@ test "docgen: generateDevicePage no WASM section when absent" {
     const parsed = try device.parseString(allocator, test_toml);
     defer parsed.deinit();
 
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(allocator);
 
     try generateDevicePage(&parsed.value, "sony", buf.writer(allocator));

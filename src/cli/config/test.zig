@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const posix = std.posix;
 const linux = std.os.linux;
 const ioctl = @import("../../io/ioctl_constants.zig");
@@ -21,7 +23,7 @@ const HIDIOCGRAWNAME: u32 = blk: {
 };
 
 fn readVidPid(config_path: []const u8) !struct { vid: u16, pid: u16 } {
-    const content = try std.fs.cwd().readFileAlloc(std.heap.page_allocator, config_path, 256 * 1024);
+    const content = try fs.cwd().readFileAlloc(std.heap.page_allocator, config_path, 256 * 1024);
     defer std.heap.page_allocator.free(content);
     const vid = scan_mod.extractHexField(content, "vid") orelse return error.MissingVid;
     const pid = scan_mod.extractHexField(content, "pid") orelse return error.MissingPid;
@@ -33,16 +35,16 @@ fn openHidrawByVidPid(vid: u16, pid: u16) !posix.fd_t {
     while (i < MAX_HIDRAW) : (i += 1) {
         var path_buf: [32]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/dev/hidraw{d}", .{i}) catch continue;
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
 
         var info: ioctl.HidrawDevinfo = undefined;
         if (linux.ioctl(fd, ioctl.HIDIOCGRAWINFO, @intFromPtr(&info)) != 0) {
-            posix.close(fd);
+            compat_io.closeFd(fd);
             continue;
         }
         if (@as(u16, @bitCast(info.vendor)) == vid and @as(u16, @bitCast(info.product)) == pid)
             return fd;
-        posix.close(fd);
+        compat_io.closeFd(fd);
     }
     return error.NoMatchingDevice;
 }
@@ -52,7 +54,7 @@ fn openFirstHidraw() !posix.fd_t {
     while (i < MAX_HIDRAW) : (i += 1) {
         var path_buf: [32]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/dev/hidraw{d}", .{i}) catch continue;
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
         return fd;
     }
     return error.NoHidrawDevice;
@@ -101,24 +103,23 @@ pub fn run(allocator: std.mem.Allocator, config_path: ?[]const u8, mapping_path:
             return e;
         };
     };
-    defer posix.close(fd);
+    defer compat_io.closeFd(fd);
 
     // Print device name
     var name_buf: [NAME_BUF_LEN]u8 = std.mem.zeroes([NAME_BUF_LEN]u8);
     _ = linux.ioctl(fd, HIDIOCGRAWNAME, @intFromPtr(&name_buf));
     const dev_name = std.mem.sliceTo(&name_buf, 0);
 
-    var out: std.ArrayList(u8) = .{};
+    var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
-    const w = out.writer(allocator);
 
-    try w.print("Testing device: {s}\n", .{dev_name});
+    try out.print(allocator, "Testing device: {s}\n", .{dev_name});
     if (mapping) |m| {
-        if (m.value.name) |n| try w.print("Mapping: {s}\n", .{n});
+        if (m.value.name) |n| try out.print(allocator, "Mapping: {s}\n", .{n});
     } else {
-        try w.writeAll("Mapping: (none — showing raw bytes)\n");
+        try out.appendSlice(allocator, "Mapping: (none — showing raw bytes)\n");
     }
-    try w.writeAll("Press Ctrl-C to exit.\n\n");
+    try out.appendSlice(allocator, "Press Ctrl-C to exit.\n\n");
     writer.writeAll(out.items) catch {};
     out.clearRetainingCapacity();
 
@@ -129,9 +130,9 @@ pub fn run(allocator: std.mem.Allocator, config_path: ?[]const u8, mapping_path:
         if (n == 0) break;
 
         out.clearRetainingCapacity();
-        try w.print("report[{d}B]:", .{n});
+        try out.print(allocator, "report[{d}B]:", .{n});
         for (report_buf[0..n]) |byte| {
-            try w.print(" {x:0>2}", .{byte});
+            try out.print(allocator, " {x:0>2}", .{byte});
         }
 
         if (mapping) |m| {
@@ -141,21 +142,21 @@ pub fn run(allocator: std.mem.Allocator, config_path: ?[]const u8, mapping_path:
                 var it = remap.?.map.iterator();
                 while (it.next()) |entry| {
                     switch (entry.value_ptr.*) {
-                        .string => |s| try w.print("  {s} -> {s}", .{ entry.key_ptr.*, s }),
+                        .string => |s| try out.print(allocator, "  {s} -> {s}", .{ entry.key_ptr.*, s }),
                         .chord_names => |names| {
-                            try w.print("  {s} -> chord[", .{entry.key_ptr.*});
+                            try out.print(allocator, "  {s} -> chord[", .{entry.key_ptr.*});
                             for (names, 0..) |name, i| {
-                                if (i > 0) try w.writeAll(", ");
-                                try w.print("{s}", .{name});
+                                if (i > 0) try out.appendSlice(allocator, ", ");
+                                try out.print(allocator, "{s}", .{name});
                             }
-                            try w.writeAll("]");
+                            try out.appendSlice(allocator, "]");
                         },
                     }
                 }
             }
         }
 
-        try w.writeByte('\n');
+        try out.append(allocator, '\n');
         writer.writeAll(out.items) catch {};
     }
 }

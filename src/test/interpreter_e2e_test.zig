@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const testing = std.testing;
 
 const device_mod = @import("../config/device.zig");
@@ -173,7 +174,7 @@ test "EventLoop pipeline: A press then release" {
         }
     };
     const thread = try std.Thread.spawn(.{}, T.run, .{&ctx});
-    std.Thread.sleep(15 * std.time.ns_per_ms);
+    compat_io.sleep(15 * std.time.ns_per_ms);
     loop.stop();
     thread.join();
 

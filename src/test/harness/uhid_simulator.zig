@@ -20,6 +20,7 @@
 //! `error.SkipZigTest`.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const builtin = @import("builtin");
 const posix = std.posix;
 
@@ -84,7 +85,7 @@ pub const UhidSimulator = struct {
             else => |e| return e,
         };
         cleanup.registerUhidFd(fd);
-        errdefer posix.close(fd);
+        errdefer compat_io.closeFd(fd);
 
         sendCreate(fd, opts) catch |err| switch (err) {
             error.SkipZigTest => return error.SkipZigTest,
@@ -102,16 +103,16 @@ pub const UhidSimulator = struct {
         // timeout by a small factor so slow CI doesn't flap. The optional
         // uniq filter excludes real hardware sharing our synthetic VID/PID
         // — belt-and-braces defence against vendor-ID collisions.
-        const start = std.time.milliTimestamp();
+        const start = compat_io.milliTimestamp();
         const deadline = start + @as(i64, @intCast(opts.hidraw_timeout_ms));
-        while (std.time.milliTimestamp() < deadline) {
+        while (compat_io.milliTimestamp() < deadline) {
             if (try findHidrawPath(opts.vid, opts.pid, opts.uniq)) |entry| {
                 @memcpy(self.hidraw_path_buf[0..entry.len], entry.slice());
                 self.hidraw_path_buf[entry.len] = 0;
                 self.hidraw_path_len = entry.len;
                 return self;
             }
-            std.Thread.sleep(10 * std.time.ns_per_ms);
+            compat_io.sleep(10 * std.time.ns_per_ms);
         }
         return error.HidrawNotFound;
     }
@@ -143,7 +144,7 @@ pub const UhidSimulator = struct {
     /// Open the /dev/hidrawN node read-only (non-blocking). Caller closes.
     pub fn openHidraw(self: *const UhidSimulator) !posix.fd_t {
         const path = self.hidrawPath() orelse return error.HidrawNotFound;
-        return posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
+        return posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
     }
 
     /// Tear the virtual device down. Safe to call multiple times (the second
@@ -152,7 +153,7 @@ pub const UhidSimulator = struct {
         if (self.fd < 0) return;
         cleanup.unregisterUhidFd(self.fd);
         uhid.uhidDestroy(self.fd);
-        posix.close(self.fd);
+        compat_io.closeFd(self.fd);
         self.fd = -1;
     }
 
@@ -176,7 +177,7 @@ pub const UhidSimulator = struct {
         var buf: [uhid.UHID_EVENT_SIZE]u8 = std.mem.zeroes([uhid.UHID_EVENT_SIZE]u8);
         const copy_len = @min(bytes.len, uhid.UHID_EVENT_SIZE);
         @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-        _ = try posix.write(fd, &buf);
+        _ = try compat_io.writeFd(fd, &buf);
     }
 };
 
@@ -201,8 +202,8 @@ fn findHidrawPath(vid: u16, pid: u16, expect_uniq: []const u8) !?HidrawEntry {
     while (i < 64) : (i += 1) {
         var path_buf: [64]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/dev/hidraw{d}", .{i}) catch continue;
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
-        defer posix.close(fd);
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+        defer compat_io.closeFd(fd);
         var info: ioctl_constants.HidrawDevinfo = undefined;
         const rc = linux.ioctl(fd, ioctl_constants.HIDIOCGRAWINFO, @intFromPtr(&info));
         if (rc != 0) continue;

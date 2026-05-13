@@ -1,4 +1,6 @@
 // full_e2e_generative_test.zig — L3 generative end-to-end tests for ALL device configs.
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 //
 // For each real device .toml with [output]:
 //   1. Parse device config + generate compatible mapping
@@ -9,6 +11,7 @@
 //   6. Read actual input_events and verify against mapper_oracle
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const linux = std.os.linux;
 const testing = std.testing;
@@ -99,7 +102,7 @@ const EV_ABS: u16 = 3;
 // --- Aux event mock capture (thread-safe ring buffer) ---
 
 const AuxCapture = struct {
-    mu: std.Thread.Mutex = .{},
+    mu: compat_io.Mutex = .{},
     buf: [256]AuxEvent = undefined,
     head: usize = 0, // write index
     tail: usize = 0, // read index
@@ -146,18 +149,18 @@ const AuxCapture = struct {
 // --- UHID helpers ---
 
 fn openUhid() !posix.fd_t {
-    return posix.open("/dev/uhid", .{ .ACCMODE = .RDWR }, 0) catch |err| switch (err) {
+    return posix.openat(posix.AT.FDCWD, "/dev/uhid", .{ .ACCMODE = .RDWR }, 0) catch |err| switch (err) {
         error.AccessDenied, error.FileNotFound => return error.SkipZigTest,
         else => return err,
     };
 }
 
 fn checkUinput() !void {
-    const fd = posix.open("/dev/uinput", .{ .ACCMODE = .RDWR }, 0) catch |err| switch (err) {
+    const fd = posix.openat(posix.AT.FDCWD, "/dev/uinput", .{ .ACCMODE = .RDWR }, 0) catch |err| switch (err) {
         error.AccessDenied, error.FileNotFound => return error.SkipZigTest,
         else => return err,
     };
-    posix.close(fd);
+    compat_io.closeFd(fd);
 }
 
 // setupTestUdev ensures UHID-created hidraw nodes are world-readable.
@@ -165,7 +168,7 @@ fn checkUinput() !void {
 // Safe to call multiple times; fails silently if sudo is unavailable.
 fn setupTestUdev() void {
     var argv = [_][]const u8{ "sudo", "-n", "./zig-out/bin/padctl", "setup-test-udev" };
-    var child = std.process.Child.init(&argv, std.heap.page_allocator);
+    var child = compat_process.Child.init(&argv, std.heap.page_allocator);
     child.stdin_behavior = .Ignore;
     child.stdout_behavior = .Ignore;
     child.stderr_behavior = .Ignore;
@@ -177,12 +180,12 @@ fn setupTestUdev() void {
 
 fn udevadmSettle() void {
     var argv = [_][]const u8{ "udevadm", "settle", "--timeout=5" };
-    var child = std.process.Child.init(&argv, std.heap.page_allocator);
+    var child = compat_process.Child.init(&argv, std.heap.page_allocator);
     child.stdin_behavior = .Ignore;
     child.stdout_behavior = .Ignore;
     child.stderr_behavior = .Ignore;
     _ = child.spawnAndWait() catch {
-        std.Thread.sleep(200 * std.time.ns_per_ms);
+        compat_io.sleep(200 * std.time.ns_per_ms);
     };
 }
 
@@ -200,7 +203,7 @@ fn uhidCreate(fd: posix.fd_t, vid: u16, pid: u16, rd_data: []const u8) !void {
     const bytes = std.mem.asBytes(&ev);
     const copy_len = @min(bytes.len, UHID_EVENT_SIZE);
     @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-    _ = try posix.write(fd, &buf);
+    _ = try compat_io.writeFd(fd, &buf);
 }
 
 fn uhidInput(fd: posix.fd_t, data: []const u8) !void {
@@ -212,13 +215,13 @@ fn uhidInput(fd: posix.fd_t, data: []const u8) !void {
     const bytes = std.mem.asBytes(&ev);
     const copy_len = @min(bytes.len, UHID_EVENT_SIZE);
     @memcpy(buf[0..copy_len], bytes[0..copy_len]);
-    _ = try posix.write(fd, &buf);
+    _ = try compat_io.writeFd(fd, &buf);
 }
 
 fn uhidDestroy(fd: posix.fd_t) void {
     var buf: [UHID_EVENT_SIZE]u8 = std.mem.zeroes([UHID_EVENT_SIZE]u8);
     std.mem.writeInt(u32, buf[0..4], UHID_DESTROY, .little);
-    _ = posix.write(fd, &buf) catch {};
+    _ = compat_io.writeFd(fd, &buf) catch {};
 }
 
 // --- HID descriptor generator ---
@@ -290,7 +293,7 @@ fn findHidraw(allocator: std.mem.Allocator, vid: u16, pid: u16) !?[]u8 {
     // Primary: scan sysfs UHID directory — works even when hidraw is root-owned.
     // Entry names have the form BBBB:VVVV:PPPP.XXXX; hidraw subdirectory holds the node name.
     {
-        var uhid_dir = std.fs.openDirAbsolute("/sys/devices/virtual/misc/uhid", .{ .iterate = true }) catch null;
+        var uhid_dir = fs.openDirAbsolute("/sys/devices/virtual/misc/uhid", .{ .iterate = true }) catch null;
         if (uhid_dir) |*d| {
             defer d.close();
             var it = d.iterate();
@@ -306,7 +309,7 @@ fn findHidraw(allocator: std.mem.Allocator, vid: u16, pid: u16) !?[]u8 {
                 // Found matching entry; get hidraw node name from hidraw/ subdir
                 const hr_path = try std.fmt.allocPrint(allocator, "/sys/devices/virtual/misc/uhid/{s}/hidraw", .{name});
                 defer allocator.free(hr_path);
-                var hr_dir = std.fs.openDirAbsolute(hr_path, .{ .iterate = true }) catch continue;
+                var hr_dir = fs.openDirAbsolute(hr_path, .{ .iterate = true }) catch continue;
                 defer hr_dir.close();
                 var hr_it = hr_dir.iterate();
                 if (hr_it.next() catch null) |hr_entry| {
@@ -320,8 +323,8 @@ fn findHidraw(allocator: std.mem.Allocator, vid: u16, pid: u16) !?[]u8 {
     while (i < 64) : (i += 1) {
         const path = try std.fmt.allocPrint(allocator, "/dev/hidraw{d}", .{i});
         defer allocator.free(path);
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
-        defer posix.close(fd);
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+        defer compat_io.closeFd(fd);
         var info: ioctl_consts.HidrawDevinfo = undefined;
         if (linux.ioctl(fd, ioctl_consts.HIDIOCGRAWINFO, @intFromPtr(&info)) != 0) continue;
         const dev_vid: u16 = @bitCast(info.vendor);
@@ -336,7 +339,7 @@ fn findEventNode(vid: u16, pid: u16) !posix.fd_t {
     // Primary: scan sysfs (world-readable) to find event node by VID/PID.
     var vid_buf: [8]u8 = undefined;
     var pid_buf: [8]u8 = undefined;
-    var dir = std.fs.openDirAbsolute("/sys/class/input", .{ .iterate = true }) catch
+    var dir = fs.openDirAbsolute("/sys/class/input", .{ .iterate = true }) catch
         return findEventNodeFallback(vid, pid);
     defer dir.close();
     var it = dir.iterate();
@@ -350,13 +353,13 @@ fn findEventNode(vid: u16, pid: u16) !posix.fd_t {
         defer vlen.close();
         const vn = vlen.read(&vid_buf) catch continue;
         if (vn < 4) continue;
-        const ev = std.fmt.parseInt(u16, std.mem.trimRight(u8, vid_buf[0..vn], "\n\r "), 16) catch continue;
+        const ev = std.fmt.parseInt(u16, compat_io.trimRight(u8, vid_buf[0..vn], "\n\r "), 16) catch continue;
         const ppath = std.fmt.bufPrint(&vp, "{s}/device/id/product", .{entry.name}) catch continue;
         const plen = dir.openFile(ppath, .{}) catch continue;
         defer plen.close();
         const pn = plen.read(&pid_buf) catch continue;
         if (pn < 4) continue;
-        const ep = std.fmt.parseInt(u16, std.mem.trimRight(u8, pid_buf[0..pn], "\n\r "), 16) catch continue;
+        const ep = std.fmt.parseInt(u16, compat_io.trimRight(u8, pid_buf[0..pn], "\n\r "), 16) catch continue;
         if (ev != vid or ep != pid) continue;
         // Found match — open /dev/input/eventN with retries for ACL propagation
         var dev_path_buf: [48]u8 = undefined;
@@ -364,8 +367,8 @@ fn findEventNode(vid: u16, pid: u16) !posix.fd_t {
         // Retry with increasing delays to wait for udev ACL
         const delays = [_]u64{ 0, 100, 200, 500, 1000 };
         for (delays) |delay_ms| {
-            if (delay_ms > 0) std.Thread.sleep(delay_ms * std.time.ns_per_ms);
-            const fd = posix.open(dev_path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+            if (delay_ms > 0) compat_io.sleep(delay_ms * std.time.ns_per_ms);
+            const fd = posix.openat(posix.AT.FDCWD, dev_path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
             return fd;
         }
         return error.EventNodeNotFound;
@@ -378,12 +381,12 @@ fn findEventNodeFallback(vid: u16, pid: u16) !posix.fd_t {
     while (i < 256) : (i += 1) {
         var path_buf: [32]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/dev/input/event{d}", .{i}) catch continue;
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
         var id: InputId = undefined;
         if (linux.ioctl(fd, EVIOCGID, @intFromPtr(&id)) == 0) {
             if (id.vendor == vid and id.product == pid) return fd;
         }
-        posix.close(fd);
+        compat_io.closeFd(fd);
     }
     return error.EventNodeNotFound;
 }
@@ -760,7 +763,7 @@ test "l3_e2e: generative full pipeline for all device configs with mapping" {
         defer {
             cleanup.unregisterUhidFd(uhid_fd);
             uhidDestroy(uhid_fd);
-            posix.close(uhid_fd);
+            compat_io.closeFd(uhid_fd);
         }
 
         const rd = makeGenericRd(report_size);
@@ -793,7 +796,7 @@ test "l3_e2e: generative full pipeline for all device configs with mapping" {
                 continue;
             };
         };
-        defer posix.close(ev_fd);
+        defer compat_io.closeFd(ev_fd);
 
         // Open hidraw device
         const hidraw = try allocator.create(HidrawDevice);
@@ -858,7 +861,7 @@ test "l3_e2e: generative full pipeline for all device configs with mapping" {
         var wait_count: usize = 0;
         while (wait_count < 200) : (wait_count += 1) {
             if (@atomicLoad(bool, &loop.running, .acquire)) break;
-            std.Thread.sleep(1 * std.time.ns_per_ms);
+            compat_io.sleep(1 * std.time.ns_per_ms);
         }
 
         // Generate and inject frames — first frame always presses A to ensure liveness
@@ -908,13 +911,13 @@ test "l3_e2e: generative full pipeline for all device configs with mapping" {
             };
 
             // Delay for kernel round-trip: UHID → hidraw → padctl → uinput → evdev
-            std.Thread.sleep(50 * std.time.ns_per_ms);
+            compat_io.sleep(50 * std.time.ns_per_ms);
 
             // Read actual events from /dev/input/eventN (retry once if empty)
             var events = readAllEvents(ev_fd, 100);
             var ev_slice = eventSlice(&events);
             if (ev_slice.len == 0) {
-                std.Thread.sleep(50 * std.time.ns_per_ms);
+                compat_io.sleep(50 * std.time.ns_per_ms);
                 events = readAllEvents(ev_fd, 100);
                 ev_slice = eventSlice(&events);
             }
@@ -1197,7 +1200,7 @@ test "l3_e2e: fully generated random device config + random mapping — DRT" {
         defer {
             cleanup.unregisterUhidFd(uhid_fd);
             uhidDestroy(uhid_fd);
-            posix.close(uhid_fd);
+            compat_io.closeFd(uhid_fd);
         }
 
         const rd = makeGenericRd(report_size);
@@ -1230,7 +1233,7 @@ test "l3_e2e: fully generated random device config + random mapping — DRT" {
                 continue;
             };
         };
-        defer posix.close(ev_fd);
+        defer compat_io.closeFd(ev_fd);
 
         // Open hidraw device
         const hidraw = try allocator.create(HidrawDevice);
@@ -1292,7 +1295,7 @@ test "l3_e2e: fully generated random device config + random mapping — DRT" {
         var wait_count: usize = 0;
         while (wait_count < 200) : (wait_count += 1) {
             if (@atomicLoad(bool, &loop.running, .acquire)) break;
-            std.Thread.sleep(1 * std.time.ns_per_ms);
+            compat_io.sleep(1 * std.time.ns_per_ms);
         }
 
         // 7. Generate random input sequences — force first frame to set axis values for liveness
@@ -1340,12 +1343,12 @@ test "l3_e2e: fully generated random device config + random mapping — DRT" {
                 frame_err = err;
                 break;
             };
-            std.Thread.sleep(50 * std.time.ns_per_ms);
+            compat_io.sleep(50 * std.time.ns_per_ms);
 
             var events = readAllEvents(ev_fd, 100);
             var ev_slice = eventSlice(&events);
             if (ev_slice.len == 0) {
-                std.Thread.sleep(50 * std.time.ns_per_ms);
+                compat_io.sleep(50 * std.time.ns_per_ms);
                 events = readAllEvents(ev_fd, 100);
                 ev_slice = eventSlice(&events);
             }

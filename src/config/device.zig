@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs = @import("compat_fs");
 const toml = @import("toml");
 const state = @import("../core/state.zig");
 const presets = @import("presets.zig");
@@ -419,7 +420,7 @@ pub fn parseString(allocator: std.mem.Allocator, content: []const u8) !ParseResu
 }
 
 pub fn parseFile(allocator: std.mem.Allocator, path: []const u8) !ParseResult {
-    const content = try std.fs.cwd().readFileAlloc(allocator, path, 1024 * 1024);
+    const content = try fs.cwd().readFileAlloc(allocator, path, 1024 * 1024);
     defer allocator.free(content);
     return parseString(allocator, content);
 }

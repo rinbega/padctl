@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const posix = std.posix;
 const paths = @import("../../config/paths.zig");
 const socket_client = @import("../socket_client.zig");
@@ -16,20 +18,20 @@ fn daemonRunning() bool {
     var buf: [256]u8 = undefined;
     const path = socket_client.resolveSocketPath(&buf);
     // `access` check first — cheap short-circuit when no socket at all.
-    std.fs.accessAbsolute(path, .{}) catch return false;
+    fs.accessAbsolute(path, .{}) catch return false;
     // Probe: full connect() round-trip. AF_UNIX connect fails with
     // ECONNREFUSED when the socket file exists but nothing is listening
     // (e.g. stale socket from a crashed previous daemon).
     const fd = socket_client.connectToSocket(path) catch return false;
-    posix.close(fd);
+    compat_io.closeFd(fd);
     return true;
 }
 
 fn listDir(_: std.mem.Allocator, w: anytype, dir_path: []const u8, label: []const u8) !void {
-    var dir = if (std.fs.path.isAbsolute(dir_path))
-        std.fs.openDirAbsolute(dir_path, .{ .iterate = true }) catch return
+    var dir = if (fs.path.isAbsolute(dir_path))
+        fs.openDirAbsolute(dir_path, .{ .iterate = true }) catch return
     else
-        std.fs.cwd().openDir(dir_path, .{ .iterate = true }) catch return;
+        fs.cwd().openDir(dir_path, .{ .iterate = true }) catch return;
     defer dir.close();
 
     var found = false;
@@ -90,5 +92,5 @@ pub fn run(allocator: std.mem.Allocator, writer: anytype) !void {
 
 test "list: smoke (no panic on empty dirs)" {
     const allocator = std.testing.allocator;
-    run(allocator, std.io.null_writer) catch {};
+    run(allocator, compat_io.null_writer) catch {};
 }

@@ -1,8 +1,11 @@
 // All install-package tests. Aliased imports keep the original test bodies
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 // unmodified after the install.zig 5005-LoC monolith was split into the
 // install/ package (plan, services, udev, migration, mappings, phase).
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const plan_mod = @import("plan.zig");
 const services_mod = @import("services.zig");
 const udev_mod = @import("udev.zig");
@@ -77,16 +80,16 @@ const SilencedStdout = struct {
 
     fn begin() !SilencedStdout {
         const saved = try std.posix.dup(std.posix.STDOUT_FILENO);
-        errdefer std.posix.close(saved);
-        const devnull = try std.posix.open("/dev/null", .{ .ACCMODE = .WRONLY }, 0);
-        defer std.posix.close(devnull);
+        errdefer compat_io.closeFd(saved);
+        const devnull = try std.posix.openat(std.posix.AT.FDCWD, "/dev/null", .{ .ACCMODE = .WRONLY }, 0);
+        defer compat_io.closeFd(devnull);
         try std.posix.dup2(devnull, std.posix.STDOUT_FILENO);
         return .{ .saved_fd = saved };
     }
 
     fn end(self: *SilencedStdout) void {
         std.posix.dup2(self.saved_fd, std.posix.STDOUT_FILENO) catch {};
-        std.posix.close(self.saved_fd);
+        compat_io.closeFd(self.saved_fd);
     }
 };
 
@@ -126,12 +129,12 @@ test "install: extractVidPid from vader5 content" {
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/test.toml", .{tmp_path});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(toml_content);
     }
 
-    var entries = std.ArrayList(UdevEntry){};
+    var entries = std.ArrayList(UdevEntry).empty;
     defer {
         for (entries.items) |e| allocator.free(e.name);
         entries.deinit(allocator);
@@ -175,12 +178,12 @@ test "install: extractVidPid ignores pid_controller field" {
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/test2.toml", .{tmp_path});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(toml_content);
     }
 
-    var entries = std.ArrayList(UdevEntry){};
+    var entries = std.ArrayList(UdevEntry).empty;
     defer {
         for (entries.items) |e| allocator.free(e.name);
         entries.deinit(allocator);
@@ -216,12 +219,12 @@ test "install: extractVidPid ignores [output] section vid/pid" {
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/vader5.toml", .{tmp_path});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(toml_content);
     }
 
-    var entries = std.ArrayList(UdevEntry){};
+    var entries = std.ArrayList(UdevEntry).empty;
     defer {
         for (entries.items) |e| allocator.free(e.name);
         entries.deinit(allocator);
@@ -278,12 +281,12 @@ test "install: generateUdevRules produces valid output" {
 
     const devices_dir = try std.fmt.allocPrint(allocator, "{s}/devices", .{tmp_path});
     defer allocator.free(devices_dir);
-    try std.fs.makeDirAbsolute(devices_dir);
+    try fs.makeDirAbsolute(devices_dir);
 
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/vader5.toml", .{devices_dir});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(
             \\[device]
@@ -297,7 +300,7 @@ test "install: generateUdevRules produces valid output" {
     defer allocator.free(rules_path);
     try generateUdevRules(allocator, devices_dir, rules_path, "/usr/local");
 
-    var file = try std.fs.openFileAbsolute(rules_path, .{});
+    var file = try fs.openFileAbsolute(rules_path, .{});
     defer file.close();
     const content = try file.readToEndAlloc(allocator, 4096);
     defer allocator.free(content);
@@ -440,7 +443,7 @@ test "install: detectImmutableOs returns .ostree when marker exists" {
     const marker = try std.fmt.allocPrint(allocator, "{s}/run/ostree-booted", .{root});
     defer allocator.free(marker);
     {
-        var f = try std.fs.createFileAbsolute(marker, .{});
+        var f = try fs.createFileAbsolute(marker, .{});
         f.close();
     }
 
@@ -663,7 +666,7 @@ test "install: resume service is NOT installed (system immutable)" {
     for (candidates) |rel| {
         const abs = try std.fmt.allocPrint(allocator, "{s}{s}", .{ staging, rel });
         defer allocator.free(abs);
-        if (std.fs.accessAbsolute(abs, .{})) |_| {
+        if (fs.accessAbsolute(abs, .{})) |_| {
             std.debug.print("found leftover resume unit at {s}\n", .{abs});
             return error.UnexpectedResumeUnitFound;
         } else |_| {}
@@ -688,7 +691,7 @@ test "uninstall: legacy padctl-resume.service is removed (system immutable)" {
     const legacy_unit = try std.fmt.allocPrint(allocator, "{s}/padctl-resume.service", .{legacy_dir});
     defer allocator.free(legacy_unit);
     {
-        var f = try std.fs.createFileAbsolute(legacy_unit, .{ .truncate = true });
+        var f = try fs.createFileAbsolute(legacy_unit, .{ .truncate = true });
         defer f.close();
         try f.writeAll("# legacy v0.1.2 resume unit — must be removed on upgrade\n");
     }
@@ -705,7 +708,7 @@ test "uninstall: legacy padctl-resume.service is removed (system immutable)" {
         try uninstall(allocator, opts);
     }
 
-    if (std.fs.accessAbsolute(legacy_unit, .{})) |_| {
+    if (fs.accessAbsolute(legacy_unit, .{})) |_| {
         std.debug.print("legacy resume unit not cleaned up: {s}\n", .{legacy_unit});
         return error.LegacyResumeUnitNotRemoved;
     } else |_| {}
@@ -728,7 +731,7 @@ test "uninstall: legacy padctl-resume.service is removed (non-immutable)" {
     const legacy_unit = try std.fmt.allocPrint(allocator, "{s}/padctl-resume.service", .{legacy_dir});
     defer allocator.free(legacy_unit);
     {
-        var f = try std.fs.createFileAbsolute(legacy_unit, .{ .truncate = true });
+        var f = try fs.createFileAbsolute(legacy_unit, .{ .truncate = true });
         defer f.close();
         try f.writeAll("# legacy v0.1.2 resume unit\n");
     }
@@ -745,7 +748,7 @@ test "uninstall: legacy padctl-resume.service is removed (non-immutable)" {
         try uninstall(allocator, opts);
     }
 
-    if (std.fs.accessAbsolute(legacy_unit, .{})) |_| {
+    if (fs.accessAbsolute(legacy_unit, .{})) |_| {
         std.debug.print("legacy resume unit not cleaned up on non-immutable path: {s}\n", .{legacy_unit});
         return error.LegacyResumeUnitNotRemoved;
     } else |_| {}
@@ -770,12 +773,12 @@ test "install: uninstall applies destdir to runtime state paths" {
     defer allocator.free(sock_path);
 
     {
-        var f = try std.fs.createFileAbsolute(pid_path, .{ .truncate = true });
+        var f = try fs.createFileAbsolute(pid_path, .{ .truncate = true });
         defer f.close();
         try f.writeAll("12345\n");
     }
     {
-        var f = try std.fs.createFileAbsolute(sock_path, .{ .truncate = true });
+        var f = try fs.createFileAbsolute(sock_path, .{ .truncate = true });
         defer f.close();
     }
 
@@ -791,12 +794,12 @@ test "install: uninstall applies destdir to runtime state paths" {
         try uninstall(allocator, opts);
     }
 
-    if (std.fs.accessAbsolute(pid_path, .{})) |_| {
+    if (fs.accessAbsolute(pid_path, .{})) |_| {
         std.debug.print("padctl.pid not cleaned up under destdir: {s}\n", .{pid_path});
         return error.RuntimePidNotRemoved;
     } else |_| {}
 
-    if (std.fs.accessAbsolute(sock_path, .{})) |_| {
+    if (fs.accessAbsolute(sock_path, .{})) |_| {
         std.debug.print("padctl.sock not cleaned up under destdir: {s}\n", .{sock_path});
         return error.RuntimeSockNotRemoved;
     } else |_| {}
@@ -842,12 +845,12 @@ test "install: generateUdevRules includes hotplug reconnect rules" {
 
     const devices_dir = try std.fmt.allocPrint(allocator, "{s}/devices", .{tmp_path});
     defer allocator.free(devices_dir);
-    try std.fs.makeDirAbsolute(devices_dir);
+    try fs.makeDirAbsolute(devices_dir);
 
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/test.toml", .{devices_dir});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(
             \\[device]
@@ -861,7 +864,7 @@ test "install: generateUdevRules includes hotplug reconnect rules" {
     defer allocator.free(rules_path);
     try generateUdevRules(allocator, devices_dir, rules_path, "/usr/local");
 
-    var file = try std.fs.openFileAbsolute(rules_path, .{});
+    var file = try fs.openFileAbsolute(rules_path, .{});
     defer file.close();
     const content = try file.readToEndAlloc(allocator, 8192);
     defer allocator.free(content);
@@ -886,12 +889,12 @@ test "install: clone_vid_pid=true emits per-VID/PID udev rule" {
 
     const devices_dir = try std.fmt.allocPrint(allocator, "{s}/devices", .{tmp_path});
     defer allocator.free(devices_dir);
-    try std.fs.makeDirAbsolute(devices_dir);
+    try fs.makeDirAbsolute(devices_dir);
 
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/moza-r5.toml", .{devices_dir});
     defer allocator.free(toml_path);
     {
-        var f = try std.fs.createFileAbsolute(toml_path, .{});
+        var f = try fs.createFileAbsolute(toml_path, .{});
         defer f.close();
         try f.writeAll(
             \\[device]
@@ -907,7 +910,7 @@ test "install: clone_vid_pid=true emits per-VID/PID udev rule" {
     defer allocator.free(rules_path);
     try generateUdevRules(allocator, devices_dir, rules_path, "/usr");
 
-    var file = try std.fs.openFileAbsolute(rules_path, .{});
+    var file = try fs.openFileAbsolute(rules_path, .{});
     defer file.close();
     const content = try file.readToEndAlloc(allocator, 8192);
     defer allocator.free(content);
@@ -929,12 +932,12 @@ test "install: clone_vid_pid=false produces no per-VID/PID rule" {
 
     const devices_dir = try std.fmt.allocPrint(allocator, "{s}/devices", .{tmp_path});
     defer allocator.free(devices_dir);
-    try std.fs.makeDirAbsolute(devices_dir);
+    try fs.makeDirAbsolute(devices_dir);
 
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/vader5.toml", .{devices_dir});
     defer allocator.free(toml_path);
     {
-        var f = try std.fs.createFileAbsolute(toml_path, .{});
+        var f = try fs.createFileAbsolute(toml_path, .{});
         defer f.close();
         try f.writeAll(
             \\[device]
@@ -950,7 +953,7 @@ test "install: clone_vid_pid=false produces no per-VID/PID rule" {
     defer allocator.free(rules_path);
     try generateUdevRules(allocator, devices_dir, rules_path, "/usr");
 
-    var file = try std.fs.openFileAbsolute(rules_path, .{});
+    var file = try fs.openFileAbsolute(rules_path, .{});
     defer file.close();
     const content = try file.readToEndAlloc(allocator, 8192);
     defer allocator.free(content);
@@ -1038,12 +1041,12 @@ test "install: extractVidPid parses block_kernel_drivers" {
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/test_drivers.toml", .{tmp_path});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(toml_content);
     }
 
-    var entries = std.ArrayList(UdevEntry){};
+    var entries = std.ArrayList(UdevEntry).empty;
     defer {
         for (entries.items) |e| {
             allocator.free(e.name);
@@ -1071,12 +1074,12 @@ test "install: generateDriverBlockRules produces unbind rules" {
 
     const devices_dir = try std.fmt.allocPrint(allocator, "{s}/devices", .{tmp_path});
     defer allocator.free(devices_dir);
-    try std.fs.makeDirAbsolute(devices_dir);
+    try fs.makeDirAbsolute(devices_dir);
 
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/test.toml", .{devices_dir});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(
             \\[device]
@@ -1092,7 +1095,7 @@ test "install: generateDriverBlockRules produces unbind rules" {
     const dirs = [_][]const u8{devices_dir};
     try generateDriverBlockRules(allocator, &dirs, rules_path);
 
-    var file = try std.fs.openFileAbsolute(rules_path, .{});
+    var file = try fs.openFileAbsolute(rules_path, .{});
     defer file.close();
     const content = try file.readToEndAlloc(allocator, 8192);
     defer allocator.free(content);
@@ -1114,12 +1117,12 @@ test "install: generateDriverBlockRules uses add|bind action for udevadm trigger
 
     const devices_dir = try std.fmt.allocPrint(allocator, "{s}/devices", .{tmp_path});
     defer allocator.free(devices_dir);
-    try std.fs.makeDirAbsolute(devices_dir);
+    try fs.makeDirAbsolute(devices_dir);
 
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/vader5.toml", .{devices_dir});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(
             \\[device]
@@ -1135,7 +1138,7 @@ test "install: generateDriverBlockRules uses add|bind action for udevadm trigger
     const dirs = [_][]const u8{devices_dir};
     try generateDriverBlockRules(allocator, &dirs, rules_path);
 
-    var file = try std.fs.openFileAbsolute(rules_path, .{});
+    var file = try fs.openFileAbsolute(rules_path, .{});
     defer file.close();
     const content = try file.readToEndAlloc(allocator, 8192);
     defer allocator.free(content);
@@ -1163,7 +1166,7 @@ test "install: readSysHex parses 4-digit lowercase hex" {
     const hex_path = try std.fmt.allocPrint(allocator, "{s}/idVendor", .{tmp_path});
     defer allocator.free(hex_path);
     {
-        var f = try std.fs.createFileAbsolute(hex_path, .{});
+        var f = try fs.createFileAbsolute(hex_path, .{});
         defer f.close();
         try f.writeAll("37d7\n");
     }
@@ -1241,7 +1244,7 @@ test "install: probeAndUnbindDrivers writes matching interface to unbind, skips 
     // The matching interface must have been written to unbind.
     const unbind_path = try std.fmt.allocPrint(allocator, "{s}/sys/bus/usb/drivers/xpad/unbind", .{tmp_path});
     defer allocator.free(unbind_path);
-    var uf = try std.fs.openFileAbsolute(unbind_path, .{});
+    var uf = try fs.openFileAbsolute(unbind_path, .{});
     defer uf.close();
     const written = try uf.readToEndAlloc(allocator, 64);
     defer allocator.free(written);
@@ -1259,12 +1262,12 @@ test "install: generateDriverBlockRules skips when no drivers configured" {
 
     const devices_dir = try std.fmt.allocPrint(allocator, "{s}/devices", .{tmp_path});
     defer allocator.free(devices_dir);
-    try std.fs.makeDirAbsolute(devices_dir);
+    try fs.makeDirAbsolute(devices_dir);
 
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/test.toml", .{devices_dir});
     defer allocator.free(toml_path);
     {
-        var file = try std.fs.createFileAbsolute(toml_path, .{});
+        var file = try fs.createFileAbsolute(toml_path, .{});
         defer file.close();
         try file.writeAll(
             \\[device]
@@ -1280,7 +1283,7 @@ test "install: generateDriverBlockRules skips when no drivers configured" {
     try generateDriverBlockRules(allocator, &dirs, rules_path);
 
     // File should not be created when no drivers are blocked
-    std.fs.accessAbsolute(rules_path, .{}) catch |err| {
+    fs.accessAbsolute(rules_path, .{}) catch |err| {
         try testing.expectEqual(error.FileNotFound, err);
         return;
     };
@@ -1302,11 +1305,11 @@ test "install: installMapping copies mapping to /etc/padctl/mappings/" {
     // Create source
     const src_dir = try std.fmt.allocPrint(allocator, "{s}/src_map", .{destdir});
     defer allocator.free(src_dir);
-    try std.fs.makeDirAbsolute(src_dir);
+    try fs.makeDirAbsolute(src_dir);
     const src_file = try std.fmt.allocPrint(allocator, "{s}/vader5.toml", .{src_dir});
     defer allocator.free(src_file);
     {
-        const f = try std.fs.createFileAbsolute(src_file, .{});
+        const f = try fs.createFileAbsolute(src_file, .{});
         defer f.close();
         try f.writeAll("name = \"test mapping\"");
     }
@@ -1316,7 +1319,7 @@ test "install: installMapping copies mapping to /etc/padctl/mappings/" {
     // Verify target exists
     const target = try std.fmt.allocPrint(allocator, "{s}/etc/padctl/mappings/vader5.toml", .{destdir});
     defer allocator.free(target);
-    const f = try std.fs.openFileAbsolute(target, .{});
+    const f = try fs.openFileAbsolute(target, .{});
     defer f.close();
     const content = try f.readToEndAlloc(allocator, 4096);
     defer allocator.free(content);
@@ -1335,11 +1338,11 @@ test "install: installMapping skips existing without force" {
     // Create source
     const src_dir = try std.fmt.allocPrint(allocator, "{s}/src_map", .{destdir});
     defer allocator.free(src_dir);
-    try std.fs.makeDirAbsolute(src_dir);
+    try fs.makeDirAbsolute(src_dir);
     {
         const src_file = try std.fmt.allocPrint(allocator, "{s}/vader5.toml", .{src_dir});
         defer allocator.free(src_file);
-        const f = try std.fs.createFileAbsolute(src_file, .{});
+        const f = try fs.createFileAbsolute(src_file, .{});
         defer f.close();
         try f.writeAll("new content");
     }
@@ -1347,17 +1350,17 @@ test "install: installMapping skips existing without force" {
     // Create existing target via nested mkdirs
     const td1 = try std.fmt.allocPrint(allocator, "{s}/etc", .{destdir});
     defer allocator.free(td1);
-    try std.fs.makeDirAbsolute(td1);
+    try fs.makeDirAbsolute(td1);
     const td2 = try std.fmt.allocPrint(allocator, "{s}/etc/padctl", .{destdir});
     defer allocator.free(td2);
-    try std.fs.makeDirAbsolute(td2);
+    try fs.makeDirAbsolute(td2);
     const td3 = try std.fmt.allocPrint(allocator, "{s}/etc/padctl/mappings", .{destdir});
     defer allocator.free(td3);
-    try std.fs.makeDirAbsolute(td3);
+    try fs.makeDirAbsolute(td3);
     const target = try std.fmt.allocPrint(allocator, "{s}/etc/padctl/mappings/vader5.toml", .{destdir});
     defer allocator.free(target);
     {
-        const f = try std.fs.createFileAbsolute(target, .{});
+        const f = try fs.createFileAbsolute(target, .{});
         defer f.close();
         try f.writeAll("original");
     }
@@ -1365,7 +1368,7 @@ test "install: installMapping skips existing without force" {
     try installMapping(allocator, "vader5", destdir, src_dir, false);
 
     // Content should be unchanged
-    const f = try std.fs.openFileAbsolute(target, .{});
+    const f = try fs.openFileAbsolute(target, .{});
     defer f.close();
     const content = try f.readToEndAlloc(allocator, 4096);
     defer allocator.free(content);
@@ -1384,11 +1387,11 @@ test "install: installMapping overwrites with force" {
     // Create source
     const src_dir = try std.fmt.allocPrint(allocator, "{s}/src_map", .{destdir});
     defer allocator.free(src_dir);
-    try std.fs.makeDirAbsolute(src_dir);
+    try fs.makeDirAbsolute(src_dir);
     {
         const src_file = try std.fmt.allocPrint(allocator, "{s}/vader5.toml", .{src_dir});
         defer allocator.free(src_file);
-        const f = try std.fs.createFileAbsolute(src_file, .{});
+        const f = try fs.createFileAbsolute(src_file, .{});
         defer f.close();
         try f.writeAll("updated");
     }
@@ -1396,17 +1399,17 @@ test "install: installMapping overwrites with force" {
     // Create existing target
     const td1 = try std.fmt.allocPrint(allocator, "{s}/etc", .{destdir});
     defer allocator.free(td1);
-    try std.fs.makeDirAbsolute(td1);
+    try fs.makeDirAbsolute(td1);
     const td2 = try std.fmt.allocPrint(allocator, "{s}/etc/padctl", .{destdir});
     defer allocator.free(td2);
-    try std.fs.makeDirAbsolute(td2);
+    try fs.makeDirAbsolute(td2);
     const td3 = try std.fmt.allocPrint(allocator, "{s}/etc/padctl/mappings", .{destdir});
     defer allocator.free(td3);
-    try std.fs.makeDirAbsolute(td3);
+    try fs.makeDirAbsolute(td3);
     const target = try std.fmt.allocPrint(allocator, "{s}/etc/padctl/mappings/vader5.toml", .{destdir});
     defer allocator.free(target);
     {
-        const f = try std.fs.createFileAbsolute(target, .{});
+        const f = try fs.createFileAbsolute(target, .{});
         defer f.close();
         try f.writeAll("original");
     }
@@ -1414,7 +1417,7 @@ test "install: installMapping overwrites with force" {
     try installMapping(allocator, "vader5", destdir, src_dir, true);
 
     // Content should be updated
-    const f = try std.fs.openFileAbsolute(target, .{});
+    const f = try fs.openFileAbsolute(target, .{});
     defer f.close();
     const content = try f.readToEndAlloc(allocator, 4096);
     defer allocator.free(content);
@@ -1425,7 +1428,7 @@ test "install: findDeviceNameForMapping resolves vader5 to Flydigi Vader 5 Pro" 
     const testing_alloc = std.testing.allocator;
     // findDevicesSourceDir searches relative to self_dir or CWD.
     // In the test environment, CWD is the repo root.
-    const cwd = try std.process.getCwdAlloc(testing_alloc);
+    const cwd = try compat_process.getCwdAlloc(testing_alloc);
     defer testing_alloc.free(cwd);
     const devices_dir = try std.fmt.allocPrint(testing_alloc, "{s}/devices", .{cwd});
     defer testing_alloc.free(devices_dir);
@@ -1438,7 +1441,7 @@ test "install: findDeviceNameForMapping resolves vader5 to Flydigi Vader 5 Pro" 
 
 test "install: findDeviceNameForMapping returns null for nonexistent mapping" {
     const testing_alloc = std.testing.allocator;
-    const cwd = try std.process.getCwdAlloc(testing_alloc);
+    const cwd = try compat_process.getCwdAlloc(testing_alloc);
     defer testing_alloc.free(cwd);
     const devices_dir = try std.fmt.allocPrint(testing_alloc, "{s}/devices", .{cwd});
     defer testing_alloc.free(devices_dir);
@@ -1464,7 +1467,7 @@ test "install: writeBinding creates new config.toml with version and device entr
     const config_path = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl/config.toml", .{destdir});
     defer testing_alloc.free(config_path);
 
-    const content = try std.fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
+    const content = try fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
     defer testing_alloc.free(content);
 
     try std.testing.expect(std.mem.indexOf(u8, content, "version = 1") != null);
@@ -1488,7 +1491,7 @@ test "install: writeBinding appends to existing config with different device" {
     const config_path = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl/config.toml", .{destdir});
     defer testing_alloc.free(config_path);
 
-    const content = try std.fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
+    const content = try fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
     defer testing_alloc.free(content);
 
     // Both devices present.
@@ -1510,7 +1513,7 @@ test "install: writeBinding is idempotent when device+mapping match" {
     const config_path = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl/config.toml", .{destdir});
     defer testing_alloc.free(config_path);
 
-    const content = try std.fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
+    const content = try fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
     defer testing_alloc.free(content);
 
     // Only one [[device]] entry (not duplicated).
@@ -1538,7 +1541,7 @@ test "install: writeBinding conflict without force - skip (no overwrite)" {
     const config_path = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl/config.toml", .{destdir});
     defer testing_alloc.free(config_path);
 
-    const content = try std.fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
+    const content = try fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
     defer testing_alloc.free(content);
 
     // Original mapping preserved (no force).
@@ -1560,7 +1563,7 @@ test "install: writeBinding interactive keep preserves existing binding" {
 
     const config_path = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl/config.toml", .{destdir});
     defer testing_alloc.free(config_path);
-    const content = try std.fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
+    const content = try fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
     defer testing_alloc.free(content);
 
     // Original binding preserved.
@@ -1582,7 +1585,7 @@ test "install: writeBinding interactive overwrite updates binding with backup" {
 
     const config_path = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl/config.toml", .{destdir});
     defer testing_alloc.free(config_path);
-    const content = try std.fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
+    const content = try fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
     defer testing_alloc.free(content);
 
     // Binding updated.
@@ -1592,7 +1595,7 @@ test "install: writeBinding interactive overwrite updates binding with backup" {
     // Backup exists.
     const etc_dir = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl", .{destdir});
     defer testing_alloc.free(etc_dir);
-    var dir = try std.fs.openDirAbsolute(etc_dir, .{ .iterate = true });
+    var dir = try fs.openDirAbsolute(etc_dir, .{ .iterate = true });
     defer dir.close();
     var found_bak = false;
     var it = dir.iterate();
@@ -1623,7 +1626,7 @@ test "install: writeBinding interactive abort returns error" {
     // Original preserved (abort didn't modify).
     const config_path = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl/config.toml", .{destdir});
     defer testing_alloc.free(config_path);
-    const content = try std.fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
+    const content = try fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
     defer testing_alloc.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "default_mapping = \"old_map\"") != null);
 }
@@ -1643,7 +1646,7 @@ test "install: writeBinding aborts on malformed existing config.toml" {
     {
         const cfg_path = try std.fmt.allocPrint(testing_alloc, "{s}/config.toml", .{etc_dir});
         defer testing_alloc.free(cfg_path);
-        const f = try std.fs.createFileAbsolute(cfg_path, .{});
+        const f = try fs.createFileAbsolute(cfg_path, .{});
         defer f.close();
         try f.writeAll("this is {{{{ not valid TOML !!!!");
     }
@@ -1676,7 +1679,7 @@ test "install: writeBinding conflict with force - backup + overwrite" {
     const config_path = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl/config.toml", .{destdir});
     defer testing_alloc.free(config_path);
 
-    const content = try std.fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
+    const content = try fs.cwd().readFileAlloc(testing_alloc, config_path, 64 * 1024);
     defer testing_alloc.free(content);
 
     // Binding updated.
@@ -1686,7 +1689,7 @@ test "install: writeBinding conflict with force - backup + overwrite" {
     // Backup file exists.
     const etc_dir = try std.fmt.allocPrint(testing_alloc, "{s}/etc/padctl", .{destdir});
     defer testing_alloc.free(etc_dir);
-    var dir = try std.fs.openDirAbsolute(etc_dir, .{ .iterate = true });
+    var dir = try fs.openDirAbsolute(etc_dir, .{ .iterate = true });
     defer dir.close();
     var found_bak = false;
     var it = dir.iterate();
@@ -1710,7 +1713,7 @@ test "install: installMapping errors on missing source" {
 
     const src_dir = try std.fmt.allocPrint(allocator, "{s}/src_map", .{destdir});
     defer allocator.free(src_dir);
-    try std.fs.makeDirAbsolute(src_dir);
+    try fs.makeDirAbsolute(src_dir);
 
     try testing.expectError(error.FileNotFound, installMapping(allocator, "nonexistent", destdir, src_dir, false));
 }
@@ -1718,7 +1721,7 @@ test "install: installMapping errors on missing source" {
 test "install: resolveServiceDir user service uses HOME" {
     const testing = std.testing;
     const allocator = testing.allocator;
-    const home = std.posix.getenv("HOME") orelse return error.SkipZigTest;
+    const home = compat_io.getenv("HOME") orelse return error.SkipZigTest;
     const dir = try resolveServiceDir(allocator, "", "/usr", false, true);
     defer allocator.free(dir);
     const expected = try std.fmt.allocPrint(allocator, "{s}/.config/systemd/user", .{home});
@@ -1752,11 +1755,11 @@ test "install: udev rules must not contain SYSTEMD_WANTS" {
 
     const devices_dir = try std.fmt.allocPrint(allocator, "{s}/devices", .{tmp_path});
     defer allocator.free(devices_dir);
-    try std.fs.makeDirAbsolute(devices_dir);
+    try fs.makeDirAbsolute(devices_dir);
     const toml_path = try std.fmt.allocPrint(allocator, "{s}/test.toml", .{devices_dir});
     defer allocator.free(toml_path);
     {
-        var f = try std.fs.createFileAbsolute(toml_path, .{});
+        var f = try fs.createFileAbsolute(toml_path, .{});
         defer f.close();
         try f.writeAll("[device]\nname = \"T\"\nvid = 0x1234\npid = 0x5678\n");
     }
@@ -1765,7 +1768,7 @@ test "install: udev rules must not contain SYSTEMD_WANTS" {
     defer allocator.free(rules_path);
     try generateUdevRules(allocator, devices_dir, rules_path, "/usr");
     const content = blk: {
-        var f = try std.fs.openFileAbsolute(rules_path, .{});
+        var f = try fs.openFileAbsolute(rules_path, .{});
         defer f.close();
         break :blk try f.readToEndAlloc(allocator, 8192);
     };
@@ -1802,12 +1805,12 @@ test "install: old system unit triggers migration hint" {
     const old_unit = try std.fmt.allocPrint(allocator, "{s}/padctl.service", .{etc_systemd});
     defer allocator.free(old_unit);
     {
-        var f = try std.fs.createFileAbsolute(old_unit, .{});
+        var f = try fs.createFileAbsolute(old_unit, .{});
         defer f.close();
     }
 
     // Verify the old unit is detectable (the migration hint logic reads this path)
-    try std.fs.accessAbsolute(old_unit, .{});
+    try fs.accessAbsolute(old_unit, .{});
 }
 
 test "install: generateServiceContent /usr prefix omits --config-dir" {
@@ -1843,12 +1846,12 @@ test "install: atomicInstallBinary replaces destination atomically" {
 
     // Write distinct content to src and an existing dst.
     {
-        var f = try std.fs.createFileAbsolute(src_path, .{});
+        var f = try fs.createFileAbsolute(src_path, .{});
         defer f.close();
         try f.writeAll("new-content");
     }
     {
-        var f = try std.fs.createFileAbsolute(dst_path, .{});
+        var f = try fs.createFileAbsolute(dst_path, .{});
         defer f.close();
         try f.writeAll("old-content");
     }
@@ -1857,7 +1860,7 @@ test "install: atomicInstallBinary replaces destination atomically" {
 
     // Destination must now contain source bytes.
     const got = blk: {
-        var f = try std.fs.openFileAbsolute(dst_path, .{});
+        var f = try fs.openFileAbsolute(dst_path, .{});
         defer f.close();
         break :blk try f.readToEndAlloc(allocator, 4096);
     };
@@ -1865,7 +1868,7 @@ test "install: atomicInstallBinary replaces destination atomically" {
     try testing.expectEqualStrings("new-content", got);
 
     // Mode must be 0o755.
-    const stat = try std.fs.cwd().statFile(dst_path);
+    const stat = try fs.cwd().statFile(dst_path);
     try testing.expectEqual(@as(u32, 0o755), stat.mode & 0o777);
 }
 
@@ -1884,24 +1887,24 @@ test "install: atomicInstallBinary rename succeeds while dst has open readers" {
     defer allocator.free(dst_path);
 
     {
-        var f = try std.fs.createFileAbsolute(src_path, .{});
+        var f = try fs.createFileAbsolute(src_path, .{});
         defer f.close();
         try f.writeAll("payload");
     }
     {
-        var f = try std.fs.createFileAbsolute(dst_path, .{});
+        var f = try fs.createFileAbsolute(dst_path, .{});
         defer f.close();
         try f.writeAll("old");
     }
 
     // Hold dst open for reading while install runs — simulates a running process.
-    var held = try std.fs.openFileAbsolute(dst_path, .{});
+    var held = try fs.openFileAbsolute(dst_path, .{});
     defer held.close();
 
     try atomicInstallBinary(allocator, src_path, dst_path);
 
     const got = blk: {
-        var f = try std.fs.openFileAbsolute(dst_path, .{});
+        var f = try fs.openFileAbsolute(dst_path, .{});
         defer f.close();
         break :blk try f.readToEndAlloc(allocator, 4096);
     };
@@ -1912,7 +1915,7 @@ test "install: atomicInstallBinary rename succeeds while dst has open readers" {
 // Counts open fds in /proc/self/fd. Used to detect fd leaks in the atomicInstallBinary
 // error paths.
 fn countOpenFds() !usize {
-    var dir = try std.fs.openDirAbsolute("/proc/self/fd", .{ .iterate = true });
+    var dir = try fs.openDirAbsolute("/proc/self/fd", .{ .iterate = true });
     defer dir.close();
     var it = dir.iterate();
     var n: usize = 0;
@@ -1934,7 +1937,7 @@ test "install: atomicInstallBinary closes tmp fd on copy-loop error" {
 
     const src_dir = try std.fmt.allocPrint(allocator, "{s}/src_is_dir", .{dir});
     defer allocator.free(src_dir);
-    try std.fs.makeDirAbsolute(src_dir);
+    try fs.makeDirAbsolute(src_dir);
 
     const dst_path = try std.fmt.allocPrint(allocator, "{s}/dst.bin", .{dir});
     defer allocator.free(dst_path);
@@ -1950,14 +1953,14 @@ test "install: atomicInstallBinary closes tmp fd on copy-loop error" {
     // errdefer deleteFileAbsolute must also have cleaned the tmp file.
     const tmp_path = try std.fmt.allocPrint(allocator, "{s}.new", .{dst_path});
     defer allocator.free(tmp_path);
-    try testing.expectError(error.FileNotFound, std.fs.accessAbsolute(tmp_path, .{}));
+    try testing.expectError(error.FileNotFound, fs.accessAbsolute(tmp_path, .{}));
 }
 
 test "install: atomicInstallBinary does not double-close on rename failure" {
     // Reproducer for the double-close concern: if rename(tmp, dst) fails,
     // the errdefer tmp_file.close() fires after the explicit close on the
     // success path has already run. Zig's File.close is NOT idempotent
-    // (it calls posix.close(handle) unconditionally), so a second close
+    // (it calls compat_io.closeFd(handle) unconditionally), so a second close
     // either returns EBADF silently or panics under safety checks.
     //
     // Trigger rename failure by making dst an existing non-empty directory:
@@ -1972,7 +1975,7 @@ test "install: atomicInstallBinary does not double-close on rename failure" {
     const src_path = try std.fmt.allocPrint(allocator, "{s}/src.bin", .{dir});
     defer allocator.free(src_path);
     {
-        var f = try std.fs.createFileAbsolute(src_path, .{});
+        var f = try fs.createFileAbsolute(src_path, .{});
         defer f.close();
         try f.writeAll("payload");
     }
@@ -1980,11 +1983,11 @@ test "install: atomicInstallBinary does not double-close on rename failure" {
     // dst is an existing non-empty directory — rename(file, dir-with-contents) fails.
     const dst_dir = try std.fmt.allocPrint(allocator, "{s}/dst_is_dir", .{dir});
     defer allocator.free(dst_dir);
-    try std.fs.makeDirAbsolute(dst_dir);
+    try fs.makeDirAbsolute(dst_dir);
     const sentinel = try std.fmt.allocPrint(allocator, "{s}/sentinel", .{dst_dir});
     defer allocator.free(sentinel);
     {
-        var f = try std.fs.createFileAbsolute(sentinel, .{});
+        var f = try fs.createFileAbsolute(sentinel, .{});
         f.close();
     }
 
@@ -2006,24 +2009,24 @@ test "install: all systemctl calls route through helpers" {
     // user-scope; runSystemctlSystem covers system-scope (migration).
     // These live in the same directory as this file after the install/ split.
     const src_path = @src().file;
-    const src_dir = std.fs.path.dirname(src_path) orelse ".";
+    const src_dir = fs.path.dirname(src_path) orelse ".";
     const prod_files = [_][]const u8{ "services.zig", "phase.zig", "migration.zig" };
 
     var helper_calls: usize = 0;
     for (prod_files) |name| {
-        const full = try std.fs.path.join(allocator, &.{ src_dir, name });
+        const full = try fs.path.join(allocator, &.{ src_dir, name });
         defer allocator.free(full);
-        var file = if (std.fs.path.isAbsolute(full))
-            std.fs.openFileAbsolute(full, .{}) catch continue
+        var file = if (fs.path.isAbsolute(full))
+            fs.openFileAbsolute(full, .{}) catch continue
         else
-            std.fs.cwd().openFile(full, .{}) catch continue;
+            fs.cwd().openFile(full, .{}) catch continue;
         defer file.close();
         const src = try file.readToEndAlloc(allocator, 1 << 20);
         defer allocator.free(src);
 
         var iter = std.mem.splitScalar(u8, src, '\n');
         while (iter.next()) |line| {
-            const trimmed = std.mem.trimLeft(u8, line, " \t");
+            const trimmed = compat_io.trimLeft(u8, line, " \t");
             if (std.mem.startsWith(u8, trimmed, "//")) continue;
 
             if (std.mem.indexOf(u8, line, "runSystemctlUser") != null or
@@ -2202,7 +2205,7 @@ test "install: InstallPlan case E — root + explicit --user-service" {
     const env = EnvSnapshot{ .uid = 0, .home = "/root", .sudo_user = null, .sudo_uid = null };
     // Save existing HOME, set it to a tmpdir so resolveServiceDir succeeds; restore after.
     // resolveServiceDir needs HOME to be present when user_service=true.
-    const saved_home = std.posix.getenv("HOME");
+    const saved_home = compat_io.getenv("HOME");
     _ = saved_home;
     const plan = try InstallPlan.compute(testing.allocator, opts, env);
     defer plan.deinit(testing.allocator);
@@ -2268,7 +2271,7 @@ test "install: ensureUserXdgDirs chown path opens dir with iterate flag (no BADF
 
     const abs = try std.fmt.allocPrint(allocator, "{s}/.local/state/padctl", .{home_path});
     defer allocator.free(abs);
-    var d = try std.fs.openDirAbsolute(abs, .{ .iterate = true });
+    var d = try fs.openDirAbsolute(abs, .{ .iterate = true });
     d.close();
 }
 
@@ -2335,7 +2338,7 @@ test "install: ensureUserXdgDirs creates parent chain for StateDirectory" {
     }) |rel| {
         const abs = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ home, rel });
         defer allocator.free(abs);
-        var d = try std.fs.openDirAbsolute(abs, .{});
+        var d = try fs.openDirAbsolute(abs, .{});
         d.close();
     }
 }
@@ -2371,16 +2374,16 @@ test "install: ensureUserXdgDirs replaces broken .local/state/padctl symlink wit
     defer allocator.free(state_path);
 
     // Pre-condition: symlink exists but target is missing.
-    try testing.expectError(error.FileNotFound, std.fs.accessAbsolute(state_path, .{}));
+    try testing.expectError(error.FileNotFound, fs.accessAbsolute(state_path, .{}));
 
     try ensureUserXdgDirs(allocator, home_path);
 
     // Post-condition: path is a real directory, not a symlink.
-    const stat_result = try std.fs.cwd().statFile(state_path);
+    const stat_result = try fs.cwd().statFile(state_path);
     try testing.expect(stat_result.kind == .directory);
 
-    var rlbuf: [std.fs.max_path_bytes]u8 = undefined;
-    try testing.expectError(error.NotLink, std.fs.readLinkAbsolute(state_path, &rlbuf));
+    var rlbuf: [fs.max_path_bytes]u8 = undefined;
+    try testing.expectError(error.NotLink, fs.readLinkAbsolute(state_path, &rlbuf));
 }
 
 // systemd v254+ creates $XDG_STATE_HOME/padctl → $XDG_CONFIG_HOME/padctl
@@ -2410,11 +2413,11 @@ test "install: ensureUserXdgDirs replaces valid .local/state/padctl symlink with
     defer allocator.free(state_path);
 
     // Post-condition: path is a real directory, not a symlink.
-    const stat_result = try std.fs.cwd().statFile(state_path);
+    const stat_result = try fs.cwd().statFile(state_path);
     try testing.expect(stat_result.kind == .directory);
 
-    var rlbuf: [std.fs.max_path_bytes]u8 = undefined;
-    try testing.expectError(error.NotLink, std.fs.readLinkAbsolute(state_path, &rlbuf));
+    var rlbuf: [fs.max_path_bytes]u8 = undefined;
+    try testing.expectError(error.NotLink, fs.readLinkAbsolute(state_path, &rlbuf));
 }
 
 test "install: ensureUserXdgDirs preserves existing .local/state/padctl real directory (idempotent)" {
@@ -2437,11 +2440,11 @@ test "install: ensureUserXdgDirs preserves existing .local/state/padctl real dir
 
     try ensureUserXdgDirs(allocator, home_path);
 
-    const stat_result = try std.fs.cwd().statFile(state_path);
+    const stat_result = try fs.cwd().statFile(state_path);
     try testing.expect(stat_result.kind == .directory);
 
     // Prior content preserved.
-    try std.fs.accessAbsolute(subdir_path, .{});
+    try fs.accessAbsolute(subdir_path, .{});
 }
 
 test "install: resolveTargetHomeFromFile reads home from passwd" {
@@ -2466,7 +2469,7 @@ test "install: resolveTargetHomeFromFile reads home from passwd" {
     // parse "jim" from the fake passwd without the uid==0 guard.
     {
         // Directly exercise the passwd parsing by reading the file and parsing it.
-        const contents = try std.fs.cwd().readFileAlloc(allocator, passwd_path, 4096);
+        const contents = try fs.cwd().readFileAlloc(allocator, passwd_path, 4096);
         defer allocator.free(contents);
         var found_home: ?[]const u8 = null;
         var lines = std.mem.splitScalar(u8, contents, '\n');
@@ -2495,7 +2498,7 @@ test "install: resolveTargetHomeFromFile falls back to /home/<user> on missing p
     // correctly by inspecting the function at the integration level only when
     // running as non-root (returns HOME env).
     if (std.os.linux.getuid() != 0) {
-        const home_env = std.posix.getenv("HOME") orelse return;
+        const home_env = compat_io.getenv("HOME") orelse return;
         const result = try resolveTargetHomeFromFile(allocator, "/nonexistent/passwd");
         defer allocator.free(result);
         try testing.expectEqualStrings(home_env, result);
@@ -2521,7 +2524,7 @@ test "install: udev rule grants input group and uaccess tag to uhid and uinput" 
     defer allocator.free(rules_path);
     try generateUdevRules(allocator, devices_dir, rules_path, "/usr");
 
-    var file = try std.fs.openFileAbsolute(rules_path, .{});
+    var file = try fs.openFileAbsolute(rules_path, .{});
     defer file.close();
     const content = try file.readToEndAlloc(allocator, 4096);
     defer allocator.free(content);
@@ -2550,7 +2553,7 @@ test "uninstall: removes /lib/systemd/user/padctl.service on prefix=/usr" {
     const unit_path = try std.fmt.allocPrint(allocator, "{s}/padctl.service", .{unit_dir});
     defer allocator.free(unit_path);
     {
-        var f = try std.fs.createFileAbsolute(unit_path, .{});
+        var f = try fs.createFileAbsolute(unit_path, .{});
         f.close();
     }
 
@@ -2566,7 +2569,7 @@ test "uninstall: removes /lib/systemd/user/padctl.service on prefix=/usr" {
         });
     }
 
-    std.fs.accessAbsolute(unit_path, .{}) catch |err| {
+    fs.accessAbsolute(unit_path, .{}) catch |err| {
         try testing.expect(err == error.FileNotFound);
         return;
     };
@@ -2587,7 +2590,7 @@ test "uninstall: removes /etc/systemd/user/padctl.service on immutable" {
     const unit_path = try std.fmt.allocPrint(allocator, "{s}/padctl.service", .{unit_dir});
     defer allocator.free(unit_path);
     {
-        var f = try std.fs.createFileAbsolute(unit_path, .{});
+        var f = try fs.createFileAbsolute(unit_path, .{});
         f.close();
     }
 
@@ -2603,7 +2606,7 @@ test "uninstall: removes /etc/systemd/user/padctl.service on immutable" {
         });
     }
 
-    std.fs.accessAbsolute(unit_path, .{}) catch |err| {
+    fs.accessAbsolute(unit_path, .{}) catch |err| {
         try testing.expect(err == error.FileNotFound);
         return;
     };
@@ -2624,7 +2627,7 @@ test "uninstall: removes /etc/systemd/user/padctl.service on non-immutable /usr/
     const unit_path = try std.fmt.allocPrint(allocator, "{s}/padctl.service", .{unit_dir});
     defer allocator.free(unit_path);
     {
-        var f = try std.fs.createFileAbsolute(unit_path, .{});
+        var f = try fs.createFileAbsolute(unit_path, .{});
         f.close();
     }
 
@@ -2640,7 +2643,7 @@ test "uninstall: removes /etc/systemd/user/padctl.service on non-immutable /usr/
         });
     }
 
-    std.fs.accessAbsolute(unit_path, .{}) catch |err| {
+    fs.accessAbsolute(unit_path, .{}) catch |err| {
         try testing.expect(err == error.FileNotFound);
         return;
     };
@@ -2671,12 +2674,12 @@ test "install: imu_udev_rules_content is syntactically well-formed" {
     // Every non-empty, non-comment logical line must contain at least one
     // key=value or key==value token. A logical line is the physical line
     // plus any backslash-continuations. We only check the tokens exist.
-    var logical = std.ArrayList(u8){};
+    var logical = std.ArrayList(u8).empty;
     defer logical.deinit(testing.allocator);
 
     var it = std.mem.splitScalar(u8, imu_udev_rules_content, '\n');
     while (it.next()) |raw| {
-        var line = std.mem.trimRight(u8, raw, " \t\r");
+        var line = compat_io.trimRight(u8, raw, " \t\r");
         const is_continuation = std.mem.endsWith(u8, line, "\\");
         if (is_continuation) line = line[0 .. line.len - 1];
         try logical.appendSlice(testing.allocator, line);
@@ -2697,7 +2700,7 @@ test "install: on-disk udev/90-padctl.rules mirrors embedded content" {
     // The repo ships the same rule body as a standalone file for packagers
     // that do not execute `padctl install`. Skip gracefully when the test
     // runs outside the repo tree (e.g. from an installed binary).
-    const cwd = std.fs.cwd();
+    const cwd = fs.cwd();
     const file = cwd.openFile("udev/90-padctl.rules", .{}) catch return;
     defer file.close();
     const body = try file.readToEndAlloc(allocator, 64 * 1024);
@@ -2707,7 +2710,7 @@ test "install: on-disk udev/90-padctl.rules mirrors embedded content" {
 
 test "tomlEscape: plain ASCII passes through" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try user_config_mod.escapeTomlString(buf.writer(a), "Hello");
     try std.testing.expectEqualStrings("Hello", buf.items);
@@ -2715,7 +2718,7 @@ test "tomlEscape: plain ASCII passes through" {
 
 test "tomlEscape: double quote is escaped" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try user_config_mod.escapeTomlString(buf.writer(a), "Sony \"DualSense\"");
     try std.testing.expectEqualStrings("Sony \\\"DualSense\\\"", buf.items);
@@ -2723,7 +2726,7 @@ test "tomlEscape: double quote is escaped" {
 
 test "tomlEscape: backslash is escaped" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try user_config_mod.escapeTomlString(buf.writer(a), "path\\to");
     try std.testing.expectEqualStrings("path\\\\to", buf.items);
@@ -2731,35 +2734,35 @@ test "tomlEscape: backslash is escaped" {
 
 test "tomlEscape: newline rejected with error.InvalidDeviceName" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try std.testing.expectError(error.InvalidDeviceName, user_config_mod.escapeTomlString(buf.writer(a), "bad\nname"));
 }
 
 test "tomlEscape: carriage return rejected with error.InvalidDeviceName" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try std.testing.expectError(error.InvalidDeviceName, user_config_mod.escapeTomlString(buf.writer(a), "bad\rname"));
 }
 
 test "tomlEscape rejects NUL byte (0x00)" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try std.testing.expectError(error.InvalidDeviceName, user_config_mod.escapeTomlString(buf.writer(a), "bad\x00name"));
 }
 
 test "tomlEscape rejects DEL byte (0x7f)" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try std.testing.expectError(error.InvalidDeviceName, user_config_mod.escapeTomlString(buf.writer(a), "bad\x7fname"));
 }
 
 test "tomlEscape passes \\t (0x09) through unchanged" {
     const a = std.testing.allocator;
-    var buf: std.ArrayList(u8) = .{};
+    var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
     try user_config_mod.escapeTomlString(buf.writer(a), "col1\tcol2");
     try std.testing.expectEqualStrings("col1\tcol2", buf.items);
@@ -2775,7 +2778,7 @@ test "tomlEscape: round-trip via real TOML parser" {
         "plain name",
     };
     for (inputs) |input| {
-        var buf: std.ArrayList(u8) = .{};
+        var buf: std.ArrayList(u8) = .empty;
         defer buf.deinit(allocator);
         try user_config_mod.escapeTomlString(buf.writer(allocator), input);
         const toml_text = try std.fmt.allocPrint(allocator, "name = \"{s}\"\n", .{buf.items});

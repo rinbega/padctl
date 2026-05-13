@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const linux = std.os.linux;
 const posix = std.posix;
 
@@ -13,21 +14,23 @@ fn deadlineOrder(_: void, a: Deadline, b: Deadline) std.math.Order {
 
 pub const TimerQueue = struct {
     heap: std.PriorityQueue(Deadline, void, deadlineOrder),
+    allocator: std.mem.Allocator,
     timer_fd: posix.fd_t,
 
     pub fn init(allocator: std.mem.Allocator, timer_fd: posix.fd_t) TimerQueue {
         return .{
-            .heap = std.PriorityQueue(Deadline, void, deadlineOrder).init(allocator, {}),
+            .heap = std.PriorityQueue(Deadline, void, deadlineOrder).initContext({}),
+            .allocator = allocator,
             .timer_fd = timer_fd,
         };
     }
 
     pub fn deinit(self: *TimerQueue) void {
-        self.heap.deinit();
+        self.heap.deinit(self.allocator);
     }
 
     pub fn arm(self: *TimerQueue, deadline_ns: i128, token: u32, now_ns: i128) !void {
-        try self.heap.add(.{ .absolute_ns = deadline_ns, .token = token });
+        try self.heap.push(self.allocator, .{ .absolute_ns = deadline_ns, .token = token });
         self.rearmFd(now_ns);
     }
 
@@ -36,7 +39,7 @@ pub const TimerQueue = struct {
         var count: usize = 0;
         while (self.heap.peek()) |top| {
             if (top.absolute_ns > now_ns) break;
-            buf[count] = self.heap.remove();
+            buf[count] = self.heap.pop().?;
             count += 1;
             if (count >= buf.len) break;
         }
@@ -46,19 +49,16 @@ pub const TimerQueue = struct {
 
     pub fn cancel(self: *TimerQueue, token: u32, now_ns: i128) void {
         // Rebuild heap minus matching token.
-        var tmp = std.PriorityQueue(Deadline, void, deadlineOrder).init(
-            self.heap.allocator,
-            {},
-        );
-        defer tmp.deinit();
+        var tmp = std.PriorityQueue(Deadline, void, deadlineOrder).initContext({});
+        defer tmp.deinit(self.allocator);
         // Drain all into tmp, skip the cancelled token.
-        while (self.heap.removeOrNull()) |d| {
+        while (self.heap.pop()) |d| {
             if (d.token == token) continue;
-            tmp.add(d) catch {};
+            tmp.push(self.allocator, d) catch {};
         }
         // Swap back.
-        while (tmp.removeOrNull()) |d| {
-            self.heap.add(d) catch {};
+        while (tmp.pop()) |d| {
+            self.heap.push(self.allocator, d) catch {};
         }
         self.rearmFd(now_ns);
     }
@@ -154,15 +154,15 @@ test "TimerQueue: cancel nonexistent token is a no-op" {
 
 test "TimerQueue: arm + drain with real timerfd fires within deadline" {
     const allocator = testing.allocator;
-    const timer_fd = try posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
-    defer posix.close(timer_fd);
+    const timer_fd = try compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true });
+    defer compat_io.closeFd(timer_fd);
 
     var q = TimerQueue.init(allocator, timer_fd);
     defer q.deinit();
 
     // Real timerfd needs a real CLOCK_MONOTONIC "now" so the relative delta
     // matches the kernel's monotonic clock.
-    const now_ts = try posix.clock_gettime(.MONOTONIC);
+    const now_ts = try compat_io.clockGettime(.MONOTONIC);
     const now: i128 = @as(i128, now_ts.sec) * std.time.ns_per_s + @as(i128, now_ts.nsec);
     const deadline = now + 30 * std.time.ns_per_ms;
     try q.arm(deadline, 42, now);
@@ -174,7 +174,7 @@ test "TimerQueue: arm + drain with real timerfd fires within deadline" {
     var expiry: [8]u8 = undefined;
     _ = try posix.read(timer_fd, &expiry);
 
-    const drain_ts = try posix.clock_gettime(.MONOTONIC);
+    const drain_ts = try compat_io.clockGettime(.MONOTONIC);
     const drain_now: i128 = @as(i128, drain_ts.sec) * std.time.ns_per_s + @as(i128, drain_ts.nsec);
     var buf: [4]Deadline = undefined;
     const expired = q.drainExpired(drain_now, &buf);

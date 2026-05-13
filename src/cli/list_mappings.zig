@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const mapping_discovery = @import("../config/mapping_discovery.zig");
 const MappingProfile = mapping_discovery.MappingProfile;
 const Source = mapping_discovery.Source;
@@ -36,7 +38,7 @@ pub fn run(allocator: std.mem.Allocator, extra_dir: ?[]const u8, writer: anytype
         padRight(pad[name_w..], "SOURCE", source_w),
         "PATH",
     });
-    try writer.writeByteNTimes('-', name_w + 1 + source_w + 1 + 40);
+    try writer.splatByteAll('-', name_w + 1 + source_w + 1 + 40);
     try writer.writeByte('\n');
 
     for (profiles) |p| {
@@ -50,13 +52,13 @@ pub fn run(allocator: std.mem.Allocator, extra_dir: ?[]const u8, writer: anytype
 
     if (extra_dir) |dir| {
         try writer.print("\nDevice mappings ({s}):\n", .{dir});
-        var d = if (std.fs.path.isAbsolute(dir))
-            std.fs.openDirAbsolute(dir, .{ .iterate = true }) catch {
+        var d = if (fs.path.isAbsolute(dir))
+            fs.openDirAbsolute(dir, .{ .iterate = true }) catch {
                 try writer.writeAll("  (directory not found)\n");
                 return;
             }
         else
-            std.fs.cwd().openDir(dir, .{ .iterate = true }) catch {
+            fs.cwd().openDir(dir, .{ .iterate = true }) catch {
                 try writer.writeAll("  (directory not found)\n");
                 return;
             };
@@ -80,5 +82,5 @@ pub fn run(allocator: std.mem.Allocator, extra_dir: ?[]const u8, writer: anytype
 
 test "list_mappings: smoke (no panic)" {
     const allocator = std.testing.allocator;
-    run(allocator, null, std.io.null_writer) catch {};
+    run(allocator, null, compat_io.null_writer) catch {};
 }

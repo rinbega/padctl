@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const linux = std.os.linux;
 const testing = std.testing;
@@ -43,8 +44,8 @@ fn findHidraw(vid: u16, pid: u16) !?[64]u8 {
     while (i < 64) : (i += 1) {
         var path_buf: [64]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/dev/hidraw{d}", .{i}) catch continue;
-        const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
-        defer posix.close(fd);
+        const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+        defer compat_io.closeFd(fd);
         var info: ioctl_mod.HidrawDevinfo = undefined;
         const rc = linux.ioctl(fd, ioctl_mod.HIDIOCGRAWINFO, @intFromPtr(&info));
         if (rc != 0) continue;
@@ -69,13 +70,13 @@ test "uhid: virtual device appears as hidraw" {
     defer {
         cleanup.unregisterUhidFd(uhid_fd);
         uhidDestroy(uhid_fd);
-        posix.close(uhid_fd);
+        compat_io.closeFd(uhid_fd);
     }
 
     try uhidCreate(uhid_fd, TEST_VID, TEST_PID, &test_rd);
 
     // Give the kernel a moment to create the hidraw node
-    std.Thread.sleep(100 * std.time.ns_per_ms);
+    compat_io.sleep(100 * std.time.ns_per_ms);
 
     const found = try findHidraw(TEST_VID, TEST_PID);
     if (found == null) return error.SkipZigTest; // kernel may not have created it in time
@@ -85,8 +86,8 @@ test "uhid: virtual device appears as hidraw" {
     const path_end = std.mem.indexOfScalar(u8, &path_buf, 0) orelse path_buf.len;
     const hidraw_path = path_buf[0..path_end];
 
-    const hidraw_fd = try posix.open(hidraw_path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
-    defer posix.close(hidraw_fd);
+    const hidraw_fd = try posix.openat(posix.AT.FDCWD, hidraw_path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
+    defer compat_io.closeFd(hidraw_fd);
 
     // Inject a report via UHID_INPUT2
     const report = [_]u8{ 0x80, 0x40, 0xC0, 0x20 };
@@ -133,11 +134,11 @@ test "uhid: full pipeline hidraw read through interpreter" {
     defer {
         cleanup.unregisterUhidFd(uhid_fd);
         uhidDestroy(uhid_fd);
-        posix.close(uhid_fd);
+        compat_io.closeFd(uhid_fd);
     }
 
     try uhidCreate(uhid_fd, TEST_VID, TEST_PID, &test_rd);
-    std.Thread.sleep(100 * std.time.ns_per_ms);
+    compat_io.sleep(100 * std.time.ns_per_ms);
 
     const found = try findHidraw(TEST_VID, TEST_PID);
     if (found == null) return error.SkipZigTest;
@@ -146,8 +147,8 @@ test "uhid: full pipeline hidraw read through interpreter" {
     const path_end = std.mem.indexOfScalar(u8, &path_buf, 0) orelse path_buf.len;
     const hidraw_path = path_buf[0..path_end];
 
-    const hidraw_fd = try posix.open(hidraw_path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
-    defer posix.close(hidraw_fd);
+    const hidraw_fd = try posix.openat(posix.AT.FDCWD, hidraw_path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0);
+    defer compat_io.closeFd(hidraw_fd);
 
     // Parse config and create interpreter
     const parsed = try device_mod.parseString(allocator, simple_toml);

@@ -1,6 +1,7 @@
 // Wasm3 backend — real IM3 runtime implementing WasmPlugin.VTable.
 
 const std = @import("std");
+const compat_io = @import("compat_io");
 const c = @cImport(@cInclude("wasm3.h"));
 const HostContext = @import("host.zig").HostContext;
 const runtime_mod = @import("runtime.zig");
@@ -311,7 +312,7 @@ pub const Wasm3Plugin = struct {
 
     fn handleTrap(s: *Wasm3Plugin, trap: c.M3Result) void {
         if (trap) |t| wasm_log.warn("wasm trap: {s}", .{t});
-        const now = std.time.milliTimestamp();
+        const now = compat_io.milliTimestamp();
         if (now - s.last_trap_ts > 1000) {
             s.trap_count = 1;
         } else {

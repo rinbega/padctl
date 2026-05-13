@@ -1,4 +1,7 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 const paths = @import("../../config/paths.zig");
 const toml_extract = @import("../toml_extract.zig");
 const plan_mod = @import("plan.zig");
@@ -51,12 +54,12 @@ pub fn writeImuUdevRules(allocator: std.mem.Allocator, plan: *const InstallPlan)
     const rules_path = try std.fmt.allocPrint(allocator, "{s}/90-padctl.rules", .{plan.udev_dir});
     defer allocator.free(rules_path);
 
-    var f = try std.fs.createFileAbsolute(rules_path, .{ .truncate = true });
+    var f = try fs.createFileAbsolute(rules_path, .{ .truncate = true });
     defer f.close();
     try f.writeAll(imu_udev_rules_content);
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, rules_path) catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, rules_path) catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
 }
 
 pub fn writeModulesLoad(allocator: std.mem.Allocator, destdir: []const u8, prefix: []const u8, immutable: bool) void {
@@ -69,23 +72,23 @@ pub fn writeModulesLoad(allocator: std.mem.Allocator, destdir: []const u8, prefi
     ensureDirAll(allocator, dir_path) catch |err| {
         var errbuf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(&errbuf, "warning: modules-load.d dir not created: {}\n", .{err}) catch "warning: modules-load.d dir error\n";
-        _ = std.posix.write(std.posix.STDERR_FILENO, msg) catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, msg) catch {};
         return;
     };
 
     const conf_path = std.fmt.allocPrint(allocator, "{s}/padctl.conf", .{dir_path}) catch return;
     defer allocator.free(conf_path);
 
-    if (std.fs.createFileAbsolute(conf_path, .{ .truncate = true })) |f| {
+    if (fs.createFileAbsolute(conf_path, .{ .truncate = true })) |f| {
         defer f.close();
         f.writeAll(modules_load_content) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, conf_path) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, conf_path) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
     } else |err| {
         var errbuf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(&errbuf, "warning: modules-load.d not written: {}\n", .{err}) catch "warning: modules-load.d write error\n";
-        _ = std.posix.write(std.posix.STDERR_FILENO, msg) catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, msg) catch {};
     }
 }
 
@@ -95,7 +98,7 @@ pub fn findDevicesSourceDir(allocator: std.mem.Allocator, self_dir: []const u8, 
     if (dirExistsAbsolute(sibling)) return try allocator.dupe(u8, sibling);
 
     var parent = self_dir;
-    while (std.fs.path.dirname(parent)) |next| {
+    while (fs.path.dirname(parent)) |next| {
         parent = next;
         const candidate = try std.fmt.allocPrint(allocator, "{s}/devices", .{parent});
         defer allocator.free(candidate);
@@ -103,7 +106,7 @@ pub fn findDevicesSourceDir(allocator: std.mem.Allocator, self_dir: []const u8, 
         if (std.mem.eql(u8, parent, "/")) break;
     }
 
-    const cwd = cwd_override orelse try std.process.getCwdAlloc(allocator);
+    const cwd = cwd_override orelse try compat_process.getCwdAlloc(allocator);
     defer if (cwd_override == null) allocator.free(cwd);
     const cwd_candidate = try std.fmt.allocPrint(allocator, "{s}/devices", .{cwd});
     defer allocator.free(cwd_candidate);
@@ -113,7 +116,7 @@ pub fn findDevicesSourceDir(allocator: std.mem.Allocator, self_dir: []const u8, 
 }
 
 pub fn copyDevicesTomls(allocator: std.mem.Allocator, src_dir: []const u8, dst_dir: []const u8) !void {
-    var dir = try std.fs.openDirAbsolute(src_dir, .{ .iterate = true });
+    var dir = try fs.openDirAbsolute(src_dir, .{ .iterate = true });
     defer dir.close();
     var walker = try dir.walk(allocator);
     defer walker.deinit();
@@ -123,7 +126,7 @@ pub fn copyDevicesTomls(allocator: std.mem.Allocator, src_dir: []const u8, dst_d
         if (std.mem.startsWith(u8, entry.path, "example/")) continue;
 
         const rel = entry.path;
-        const rel_dir = std.fs.path.dirname(rel);
+        const rel_dir = fs.path.dirname(rel);
 
         const dst_subdir = if (rel_dir) |d|
             try std.fmt.allocPrint(allocator, "{s}/{s}", .{ dst_dir, d })
@@ -139,9 +142,9 @@ pub fn copyDevicesTomls(allocator: std.mem.Allocator, src_dir: []const u8, dst_d
         defer allocator.free(dst_path);
 
         try copyFile(src_path, dst_path);
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, dst_path) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, dst_path) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
     }
 }
 
@@ -150,10 +153,10 @@ pub fn installDeviceConfigs(allocator: std.mem.Allocator, plan: *const InstallPl
     defer if (src_devices) |path| allocator.free(path);
     if (src_devices) |path| {
         copyDevicesTomls(allocator, path, plan.share_dir) catch |err| {
-            _ = std.posix.write(std.posix.STDERR_FILENO, "warning: device configs not installed: ") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, "warning: device configs not installed: ") catch {};
             var errbuf: [256]u8 = undefined;
             const msg = std.fmt.bufPrint(&errbuf, "{}\n", .{err}) catch "unknown error\n";
-            _ = std.posix.write(std.posix.STDERR_FILENO, msg) catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, msg) catch {};
         };
     } else if (dirExistsAbsolute(plan.share_dir) and dirIsNonEmpty(plan.share_dir)) {
         // Packaging (AUR/deb/rpm) already shipped device configs into the target
@@ -165,7 +168,7 @@ pub fn installDeviceConfigs(allocator: std.mem.Allocator, plan: *const InstallPl
             "info: device configs already present at {s}; source copy skipped\n",
             .{plan.share_dir},
         ) catch "info: device configs already present; source copy skipped\n";
-        _ = std.posix.write(std.posix.STDOUT_FILENO, msg) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, msg) catch {};
     } else {
         var warnbuf: [512]u8 = undefined;
         const msg = std.fmt.bufPrint(
@@ -174,14 +177,14 @@ pub fn installDeviceConfigs(allocator: std.mem.Allocator, plan: *const InstallPl
                 "hint: run `padctl install` from the source checkout, or ensure your package ships device configs under {s}\n",
             .{ plan.share_dir, plan.share_dir },
         ) catch "warning: source `devices/` directory not found\n";
-        _ = std.posix.write(std.posix.STDERR_FILENO, msg) catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, msg) catch {};
     }
 }
 
 pub fn collectAllDeviceEntries(allocator: std.mem.Allocator, plan: *const InstallPlan) !std.ArrayList(UdevEntry) {
     const config_dirs = paths.resolveDeviceConfigDirs(allocator) catch null;
     defer if (config_dirs) |dirs| paths.freeConfigDirs(allocator, dirs);
-    var all_dirs: std.ArrayList([]const u8) = .{};
+    var all_dirs: std.ArrayList([]const u8) = .empty;
     defer all_dirs.deinit(allocator);
     try all_dirs.append(allocator, plan.share_dir);
     if (config_dirs) |dirs| {
@@ -194,16 +197,16 @@ pub fn installUdevRules(allocator: std.mem.Allocator, plan: *const InstallPlan, 
     const rules_path = try std.fmt.allocPrint(allocator, "{s}/60-padctl.rules", .{plan.udev_dir});
     defer allocator.free(rules_path);
     try generateUdevRulesFromEntries(allocator, entries, rules_path, plan.prefix);
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "  ") catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, rules_path) catch {};
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  ") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, rules_path) catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
 
     const driver_rules_path = try std.fmt.allocPrint(allocator, "{s}/61-padctl-driver-block.rules", .{plan.udev_dir});
     defer allocator.free(driver_rules_path);
     generateDriverBlockRulesFromEntries(allocator, entries, driver_rules_path) catch |err| {
         var errbuf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(&errbuf, "warning: driver block rules not generated: {}\n", .{err}) catch "warning: driver block rules error\n";
-        _ = std.posix.write(std.posix.STDERR_FILENO, msg) catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, msg) catch {};
     };
 
     // Evict already-attached devices without waiting for reboot.
@@ -219,18 +222,18 @@ pub fn cleanupLegacyUdevFiles(allocator: std.mem.Allocator, plan: *const Install
     // Legacy 99-padctl.rules was renamed to 60- for correct priority.
     const legacy = try std.fmt.allocPrint(allocator, "{s}{s}/lib/udev/rules.d/99-padctl.rules", .{ plan.opts.destdir, plan.prefix });
     defer allocator.free(legacy);
-    std.fs.deleteFileAbsolute(legacy) catch {};
+    fs.deleteFileAbsolute(legacy) catch {};
 
     const legacy_etc = try std.fmt.allocPrint(allocator, "{s}/etc/udev/rules.d/99-padctl.rules", .{plan.opts.destdir});
     defer allocator.free(legacy_etc);
-    std.fs.deleteFileAbsolute(legacy_etc) catch {};
+    fs.deleteFileAbsolute(legacy_etc) catch {};
 }
 
 /// Scan all device TOML files in dirs, extract VID/PID/name/block_kernel_drivers,
 /// and deduplicate by VID:PID (preferring entries with richer data).
 /// Caller owns the returned entries and must call freeDeviceEntries when done.
 fn collectDeviceEntries(allocator: std.mem.Allocator, dirs: []const []const u8) !std.ArrayList(UdevEntry) {
-    var entries = std.ArrayList(UdevEntry){};
+    var entries = std.ArrayList(UdevEntry).empty;
     errdefer {
         for (entries.items) |e| {
             allocator.free(e.name);
@@ -241,7 +244,7 @@ fn collectDeviceEntries(allocator: std.mem.Allocator, dirs: []const []const u8) 
     }
 
     for (dirs) |devices_dir| {
-        var dir = std.fs.openDirAbsolute(devices_dir, .{ .iterate = true }) catch continue;
+        var dir = fs.openDirAbsolute(devices_dir, .{ .iterate = true }) catch continue;
         defer dir.close();
         var walker = dir.walk(allocator) catch continue;
         defer walker.deinit();
@@ -304,7 +307,7 @@ pub fn freeDeviceEntries(allocator: std.mem.Allocator, entries: *std.ArrayList(U
 }
 
 pub fn generateUdevRulesFromEntries(allocator: std.mem.Allocator, entries: []const UdevEntry, rules_path: []const u8, prefix: []const u8) !void {
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
     try buf.appendSlice(allocator, "# Auto-generated by padctl install — do not edit\n");
     for (entries) |e| {
@@ -346,7 +349,7 @@ pub fn generateUdevRulesFromEntries(allocator: std.mem.Allocator, entries: []con
         try buf.appendSlice(allocator, rule);
     }
 
-    var f = try std.fs.createFileAbsolute(rules_path, .{ .truncate = true });
+    var f = try fs.createFileAbsolute(rules_path, .{ .truncate = true });
     defer f.close();
     try f.writeAll(buf.items);
 }
@@ -368,11 +371,11 @@ pub fn generateDriverBlockRulesFromEntries(allocator: std.mem.Allocator, entries
     }
     if (!has_blocks) {
         // Remove stale rules file from a previous install that had driver blocking.
-        std.fs.deleteFileAbsolute(rules_path) catch {};
+        fs.deleteFileAbsolute(rules_path) catch {};
         return;
     }
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
     try buf.appendSlice(allocator, "# Auto-generated by padctl install — kernel driver conflict rules\n");
 
@@ -388,7 +391,7 @@ pub fn generateDriverBlockRulesFromEntries(allocator: std.mem.Allocator, entries
         }
     }
 
-    var f = try std.fs.createFileAbsolute(rules_path, .{ .truncate = true });
+    var f = try fs.createFileAbsolute(rules_path, .{ .truncate = true });
     defer f.close();
     try f.writeAll(buf.items);
 }
@@ -417,7 +420,7 @@ pub fn probeAndUnbindDrivers(allocator: std.mem.Allocator, entries: []const Udev
             ) catch continue;
             defer allocator.free(driver_path);
 
-            var driver_dir = std.fs.openDirAbsolute(driver_path, .{ .iterate = true }) catch continue;
+            var driver_dir = fs.openDirAbsolute(driver_path, .{ .iterate = true }) catch continue;
             defer driver_dir.close();
 
             var it = driver_dir.iterate();
@@ -457,7 +460,7 @@ pub fn probeAndUnbindDrivers(allocator: std.mem.Allocator, entries: []const Udev
                 ) catch continue;
                 defer allocator.free(unbind_path);
 
-                if (std.fs.openFileAbsolute(unbind_path, .{ .mode = .write_only })) |f| {
+                if (fs.openFileAbsolute(unbind_path, .{ .mode = .write_only })) |f| {
                     defer f.close();
                     f.writeAll(de.name) catch |err| {
                         std.log.warn("could not unbind {s} from kernel driver '{s}' (try replug or reboot to evict the shadow device): {}", .{ de.name, driver, err });
@@ -471,7 +474,7 @@ pub fn probeAndUnbindDrivers(allocator: std.mem.Allocator, entries: []const Udev
 }
 
 pub fn readSysHex(path: []const u8) !u16 {
-    var f = try std.fs.openFileAbsolute(path, .{});
+    var f = try fs.openFileAbsolute(path, .{});
     defer f.close();
     var buf: [8]u8 = undefined;
     const n = try f.read(&buf);
@@ -530,7 +533,7 @@ fn parseStringArray(allocator: std.mem.Allocator, value: []const u8) ![]const []
 }
 
 fn extractVidPid(allocator: std.mem.Allocator, path: []const u8, entries: *std.ArrayList(UdevEntry)) !void {
-    var f = try std.fs.openFileAbsolute(path, .{});
+    var f = try fs.openFileAbsolute(path, .{});
     defer f.close();
     const content = try f.readToEndAlloc(allocator, 1 << 20);
     defer allocator.free(content);
@@ -539,7 +542,7 @@ fn extractVidPid(allocator: std.mem.Allocator, path: []const u8, entries: *std.A
     errdefer toml_extract.freeDeviceInfo(allocator, dev);
 
     var name_buf: [256]u8 = undefined;
-    var name: []const u8 = std.fs.path.stem(path);
+    var name: []const u8 = fs.path.stem(path);
     var clone_vid_pid: bool = false;
     var in_device_section = false;
     var in_ffb_section = false;
@@ -610,7 +613,7 @@ pub fn setupTestUdev() void {
         \\
     ;
     const path = "/etc/udev/rules.d/98-uhid-test.rules";
-    if (std.fs.createFileAbsolute(path, .{ .truncate = true })) |f| {
+    if (fs.createFileAbsolute(path, .{ .truncate = true })) |f| {
         defer f.close();
         f.writeAll(rule) catch {};
     } else |_| {}

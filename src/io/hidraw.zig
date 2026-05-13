@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const linux = std.os.linux;
 const posix = std.posix;
 const io = @import("device_io.zig");
@@ -61,8 +63,8 @@ pub const HidrawDevice = struct {
             const path = try std.fmt.allocPrint(allocator, "{s}/hidraw{d}", .{ dev_root, i });
             defer allocator.free(path);
 
-            const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
-            defer posix.close(fd);
+            const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+            defer compat_io.closeFd(fd);
 
             var info: ioctl.HidrawDevinfo = undefined;
             const rc = linux.ioctl(fd, ioctl.HIDIOCGRAWINFO, @intFromPtr(&info));
@@ -92,7 +94,7 @@ pub const HidrawDevice = struct {
         pid: u16,
         dev_root: []const u8,
     ) ![][]const u8 {
-        var paths = std.ArrayList([]const u8){};
+        var paths = std.ArrayList([]const u8).empty;
         errdefer {
             for (paths.items) |p| allocator.free(p);
             paths.deinit(allocator);
@@ -103,8 +105,8 @@ pub const HidrawDevice = struct {
             var path_buf: [128]u8 = undefined;
             const path = std.fmt.bufPrint(&path_buf, "{s}/hidraw{d}", .{ dev_root, i }) catch continue;
 
-            const fd = posix.open(path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
-            defer posix.close(fd);
+            const fd = posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDONLY, .NONBLOCK = true }, 0) catch continue;
+            defer compat_io.closeFd(fd);
 
             var info: ioctl.HidrawDevinfo = undefined;
             if (linux.ioctl(fd, ioctl.HIDIOCGRAWINFO, @intFromPtr(&info)) != 0) continue;
@@ -122,7 +124,7 @@ pub const HidrawDevice = struct {
 
     /// Open the hidraw node at path.
     pub fn open(self: *HidrawDevice, path: []const u8) !void {
-        self.fd = try posix.open(path, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0);
+        self.fd = try posix.openat(posix.AT.FDCWD, path, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0);
     }
 
     /// Traverse sysfs to find evdev nodes associated with this hidraw device
@@ -149,7 +151,7 @@ pub const HidrawDevice = struct {
             .{sys_root},
         );
 
-        var input_dir = std.fs.openDirAbsolute(input_class_dir, .{ .iterate = true }) catch return;
+        var input_dir = fs.openDirAbsolute(input_class_dir, .{ .iterate = true }) catch return;
         defer input_dir.close();
 
         var it = input_dir.iterate();
@@ -175,7 +177,7 @@ pub const HidrawDevice = struct {
                 .{ input_dev_root, entry.name },
             ) catch continue;
 
-            const evfd = posix.open(dev_path, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) catch |err| {
+            const evfd = posix.openat(posix.AT.FDCWD, dev_path, .{ .ACCMODE = .RDWR, .NONBLOCK = true }, 0) catch |err| {
                 std.log.warn("evdev grab: open {s} failed: {}", .{ dev_path, err });
                 continue;
             };
@@ -183,11 +185,11 @@ pub const HidrawDevice = struct {
             const grab_errno = posix.errno(grab_rc);
             if (grab_errno != .SUCCESS) {
                 std.log.warn("evdev grab: EVIOCGRAB {s} failed: {s}", .{ dev_path, @tagName(grab_errno) });
-                posix.close(evfd);
+                compat_io.closeFd(evfd);
                 continue;
             }
             self.evdev_fds.append(evfd) catch {
-                posix.close(evfd);
+                compat_io.closeFd(evfd);
             };
         }
     }
@@ -208,7 +210,7 @@ pub const HidrawDevice = struct {
         const self: *HidrawDevice = @ptrCast(@alignCast(ptr));
         const n = posix.read(self.fd, buf) catch |err| switch (err) {
             error.WouldBlock => return DeviceIO.ReadError.Again,
-            error.ConnectionResetByPeer, error.BrokenPipe => return DeviceIO.ReadError.Disconnected,
+            error.ConnectionResetByPeer => return DeviceIO.ReadError.Disconnected,
             else => return DeviceIO.ReadError.Io,
         };
         if (n == 0) return DeviceIO.ReadError.Disconnected;
@@ -217,8 +219,8 @@ pub const HidrawDevice = struct {
 
     fn write(ptr: *anyopaque, data: []const u8) DeviceIO.WriteError!void {
         const self: *HidrawDevice = @ptrCast(@alignCast(ptr));
-        _ = posix.write(self.fd, data) catch |err| switch (err) {
-            error.BrokenPipe, error.ConnectionResetByPeer => return DeviceIO.WriteError.Disconnected,
+        _ = compat_io.writeFd(self.fd, data) catch |err| switch (err) {
+            error.BrokenPipe => return DeviceIO.WriteError.Disconnected,
             else => return DeviceIO.WriteError.Io,
         };
     }
@@ -243,9 +245,9 @@ pub const HidrawDevice = struct {
     fn close(ptr: *anyopaque) void {
         const self: *HidrawDevice = @ptrCast(@alignCast(ptr));
         if (self.fd == -1) return;
-        for (self.evdev_fds.constSlice()) |evfd| posix.close(evfd);
+        for (self.evdev_fds.constSlice()) |evfd| compat_io.closeFd(evfd);
         self.evdev_fds.len = 0;
-        posix.close(self.fd);
+        compat_io.closeFd(self.fd);
         self.fd = -1;
         self.allocator.destroy(self);
     }
@@ -262,10 +264,10 @@ pub fn readPhysicalPath(allocator: std.mem.Allocator, path: []const u8) ![]const
 
 /// Read the interface number from sysfs uevent HID_PHYS for a hidraw node.
 pub fn readInterfaceId(path: []const u8) ?u8 {
-    const basename_s = std.fs.path.basename(path);
+    const basename_s = fs.path.basename(path);
     var path_buf: [256]u8 = undefined;
     const sysfs_path = std.fmt.bufPrint(&path_buf, "/sys/class/hidraw/{s}/device/uevent", .{basename_s}) catch return null;
-    const fd = std.fs.openFileAbsolute(sysfs_path, .{}) catch return null;
+    const fd = fs.openFileAbsolute(sysfs_path, .{}) catch return null;
     defer fd.close();
     var buf: [1024]u8 = undefined;
     const n = fd.read(&buf) catch return null;
@@ -282,7 +284,7 @@ pub fn readInterfaceId(path: []const u8) ?u8 {
 fn readInterfaceIdFromSysfs(basename_s: []const u8) ?u8 {
     var pb: [256]u8 = undefined;
     const p = std.fmt.bufPrint(&pb, "/sys/class/hidraw/{s}/device/..", .{basename_s}) catch return null;
-    var dir = std.fs.openDirAbsolute(p, .{}) catch return null;
+    var dir = fs.openDirAbsolute(p, .{}) catch return null;
     defer dir.close();
     const f = dir.openFile("bInterfaceNumber", .{}) catch return null;
     defer f.close();
@@ -303,20 +305,20 @@ fn physMatchesPrefix(ev_phys: []const u8, prefix: []const u8) bool {
 /// Read a sysfs file and return its contents (trimmed of trailing whitespace).
 /// Returned slice points into buf; caller must copy if needed.
 fn readSysfsFile(path: []const u8, buf: []u8) ?[]const u8 {
-    const fd = std.fs.openFileAbsolute(path, .{}) catch return null;
+    const fd = fs.openFileAbsolute(path, .{}) catch return null;
     defer fd.close();
     const n = fd.read(buf) catch return null;
     if (n == 0) return null;
-    return std.mem.trimRight(u8, buf[0..n], " \t\n\r");
+    return compat_io.trimRight(u8, buf[0..n], " \t\n\r");
 }
 
 /// Read HID_PHYS value from sysfs uevent file for a hidraw node.
 /// Returned slice points into an internal read buffer; caller must copy if needed.
 fn readPhysFromSysfs(path: []const u8, buf: *[1024]u8, sys_root: []const u8) ?[]const u8 {
-    const basename = std.fs.path.basename(path);
+    const basename = fs.path.basename(path);
     var path_buf: [256]u8 = undefined;
     const sysfs_path = std.fmt.bufPrint(&path_buf, "{s}/class/hidraw/{s}/device/uevent", .{ sys_root, basename }) catch return null;
-    const fd = std.fs.openFileAbsolute(sysfs_path, .{}) catch return null;
+    const fd = fs.openFileAbsolute(sysfs_path, .{}) catch return null;
     defer fd.close();
     const n = fd.read(buf) catch return null;
     if (n == 0) return null;
@@ -499,6 +501,6 @@ test "hidraw: grabAssociatedEvdev: matches event by phys prefix" {
     // On regular files with O_RDWR, EVIOCGRAB returns 0 (harmless no-op),
     // so exactly the 1 matching event (event7) is grabbed.
     try std.testing.expectEqual(@as(usize, 1), dev.evdev_fds.len);
-    for (dev.evdev_fds.constSlice()) |fd| posix.close(fd);
+    for (dev.evdev_fds.constSlice()) |fd| compat_io.closeFd(fd);
     dev.evdev_fds.len = 0;
 }

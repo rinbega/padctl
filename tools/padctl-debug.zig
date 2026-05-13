@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_process = @import("compat_process");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const linux = std.os.linux;
 
@@ -114,7 +116,7 @@ const Cli = struct {
 };
 
 fn parseArgs(allocator: std.mem.Allocator) !Cli {
-    var args = try std.process.argsWithAllocator(allocator);
+    var args = try compat_process.argsWithAllocator(allocator);
     defer args.deinit();
     _ = args.next();
     var cli = Cli{};
@@ -135,7 +137,7 @@ fn parseArgs(allocator: std.mem.Allocator) !Cli {
                 \\Keys: Q = quit, R = toggle rumble, M = toggle raw/mapped, S = stats
                 \\
             ;
-            _ = posix.write(posix.STDOUT_FILENO, help) catch 0;
+            _ = compat_io.writeFd(posix.STDOUT_FILENO, help) catch 0;
             std.process.exit(0);
         } else {
             std.log.err("unknown argument: {s}", .{arg});
@@ -145,8 +147,10 @@ fn parseArgs(allocator: std.mem.Allocator) !Cli {
     return cli;
 }
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+pub fn main(init_data: std.process.Init) !void {
+    compat_process.init(init_data);
+
+    var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -191,13 +195,13 @@ pub fn main() !void {
             std.log.err("failed to parse mapping '{s}': {}", .{ mpath, err });
             std.process.exit(1);
         };
-        const timer_fd = posix.timerfd_create(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch |err| {
+        const timer_fd = compat_io.timerfdCreate(.MONOTONIC, .{ .CLOEXEC = true, .NONBLOCK = true }) catch |err| {
             std.log.err("failed to create timerfd: {}", .{err});
             std.process.exit(1);
         };
         mapper = Mapper.init(&mapping_parsed.?.value, timer_fd, allocator) catch |err| {
             std.log.err("failed to init mapper: {}", .{err});
-            posix.close(timer_fd);
+            compat_io.closeFd(timer_fd);
             std.process.exit(1);
         };
         std.log.info("mapping loaded: {s}", .{mpath});
@@ -372,8 +376,8 @@ pub fn main() !void {
     };
     defer disableRawMode(stdin_fd, &orig_term);
 
-    _ = posix.write(stdout_fd, "\x1b[?25l") catch 0;
-    defer _ = posix.write(stdout_fd, "\x1b[?25h\x1b[0m") catch 0;
+    _ = compat_io.writeFd(stdout_fd, "\x1b[?25l") catch 0;
+    defer _ = compat_io.writeFd(stdout_fd, "\x1b[?25h\x1b[0m") catch 0;
 
     var gs = GamepadState{};
     var mapped_gs = GamepadState{};
@@ -384,12 +388,12 @@ pub fn main() !void {
     var rumble_on = false;
     var view_mode: render.ViewMode = .raw;
     var show_stats = false;
-    var stats = render.Stats.init(std.time.milliTimestamp());
+    var stats = render.Stats.init(compat_io.milliTimestamp());
     var last_render: i64 = 0;
     var prev_buttons: u64 = 0;
 
     var frame_buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&frame_buf);
+    var fbs = compat_io.fixedBufferStream(&frame_buf);
     const writer = fbs.writer();
 
     // Build pollfds: one per device + stdin
@@ -436,7 +440,7 @@ pub fn main() !void {
                 };
                 if (!running) break;
                 if (n > 0) {
-                    const pkt_now = std.time.milliTimestamp();
+                    const pkt_now = compat_io.milliTimestamp();
                     stats.recordPacket(pkt_now);
                     const iface_id: u8 = @intCast(cfg.device.interface[i].id);
                     if (interp.processReport(iface_id, raw_buf[0..n])) |maybe_delta| {
@@ -459,7 +463,7 @@ pub fn main() !void {
                             }
                             if (mapper) |*m| {
                                 const now_ns: i128 = blk: {
-                                    const ts = std.posix.clock_gettime(.MONOTONIC) catch break :blk 0;
+                                    const ts = compat_io.clockGettime(.MONOTONIC) catch break :blk 0;
                                     break :blk @as(i128, ts.sec) * std.time.ns_per_s + @as(i128, ts.nsec);
                                 };
                                 if (m.apply(delta, 16, now_ns)) |out| {
@@ -476,7 +480,7 @@ pub fn main() !void {
                                                 if (r.code == 0) aux_display.mouse_dx += r.value else if (r.code == 1) aux_display.mouse_dy += r.value else if (r.code == 8) aux_display.scroll_v += r.value else if (r.code == 6) aux_display.scroll_h += r.value;
                                             },
                                             .key => |k| {
-                                                const now_ms = std.time.milliTimestamp();
+                                                const now_ms = compat_io.milliTimestamp();
                                                 aux_display.last_keys[aux_display.key_write_pos] = .{
                                                     .code = k.code,
                                                     .pressed = k.pressed,
@@ -554,7 +558,7 @@ pub fn main() !void {
             }
         }
 
-        const now = std.time.milliTimestamp();
+        const now = compat_io.milliTimestamp();
         if (now - last_render >= 16) {
             last_render = now;
             fbs.reset();
@@ -562,7 +566,7 @@ pub fn main() !void {
             render_cfg.aux = if (view_mode == .mapped and mapper != null) &aux_display else null;
             const display_gs = if (view_mode == .mapped and mapper != null) &mapped_gs else &gs;
             render.renderFrame(writer, display_gs, last_raw_storage[0..last_raw_len], rumble_on, render_cfg, view_mode) catch {};
-            _ = posix.write(stdout_fd, fbs.getWritten()) catch {};
+            _ = compat_io.writeFd(stdout_fd, fbs.getWritten()) catch {};
         }
     }
 }

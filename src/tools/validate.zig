@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs = @import("compat_fs");
 const device = @import("../config/device.zig");
 const mapping = @import("../config/mapping.zig");
 const DeviceConfig = device.DeviceConfig;
@@ -132,13 +133,13 @@ pub fn validateFile(
     path: []const u8,
     allocator: std.mem.Allocator,
 ) ![]ValidationError {
-    var errors = std.ArrayList(ValidationError){};
+    var errors = std.ArrayList(ValidationError).empty;
     errdefer {
         for (errors.items) |e| e.deinit(allocator);
         errors.deinit(allocator);
     }
 
-    const content = std.fs.cwd().readFileAlloc(allocator, path, 1024 * 1024) catch |err| {
+    const content = fs.cwd().readFileAlloc(allocator, path, 1024 * 1024) catch |err| {
         const msg = try std.fmt.allocPrint(allocator, "parse/schema error: {}", .{err});
         const file_copy = try allocator.dupe(u8, path);
         try errors.append(allocator, .{ .file = file_copy, .message = msg });
@@ -215,7 +216,7 @@ fn validateString(allocator: std.mem.Allocator, content: []const u8) ![]Validati
     var tmp_dir = testing.tmpDir(.{});
     defer tmp_dir.cleanup();
     try tmp_dir.dir.writeFile(.{ .sub_path = "test.toml", .data = content });
-    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    var buf: [fs.max_path_bytes]u8 = undefined;
     const path = try tmp_dir.dir.realpath("test.toml", &buf);
     return validateFile(path, allocator);
 }

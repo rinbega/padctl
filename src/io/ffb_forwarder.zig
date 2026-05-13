@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const posix = std.posix;
 const OutputReport = @import("uhid.zig").OutputReport;
 
@@ -20,20 +21,14 @@ pub const FfbForwarder = struct {
     /// Errors are classified and logged; none escape to the caller.
     pub fn forward(self: *FfbForwarder, report: OutputReport) void {
         if (self.state == .disabled) return;
-        _ = posix.write(self.physical_fd, report.data) catch |err| switch (err) {
+        _ = compat_io.writeFd(self.physical_fd, report.data) catch |err| switch (err) {
             error.WouldBlock => {
                 self.drops_eagain += 1;
                 std.log.debug("ffb forwarder: EAGAIN (drop #{d})", .{self.drops_eagain});
                 return;
             },
-            error.AccessDenied, error.PermissionDenied => {
+            error.AccessDenied => {
                 std.log.warn("ffb forwarder: hidraw write EACCES, disabling (udev rule may be missing)", .{});
-                self.state = .disabled;
-                return;
-            },
-            error.NoDevice => {
-                // Device unplugged; supervisor unbind handles cleanup.
-                std.log.warn("ffb forwarder: hidraw ENODEV, disabling", .{});
                 self.state = .disabled;
                 return;
             },
@@ -62,9 +57,9 @@ const testing = std.testing;
 test "FfbForwarder: forwards report bytes byte-faithfully" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
-    const fds = try posix.pipe2(.{});
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     var fwd = FfbForwarder.init(fds[1]);
     const payload = [_]u8{ 0x01, 0x02, 0x03 };
@@ -79,9 +74,9 @@ test "FfbForwarder: forwards report bytes byte-faithfully" {
 test "FfbForwarder: counts writes_total" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     var fwd = FfbForwarder.init(fds[1]);
     const payload = [_]u8{0xAA};
@@ -101,15 +96,15 @@ test "FfbForwarder: EAGAIN increments drops_eagain" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
     // Non-blocking pipe: fill it to capacity then attempt another write.
-    const fds = try posix.pipe2(.{ .NONBLOCK = true });
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{ .NONBLOCK = true });
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     // Fill the pipe buffer (Linux default is 64 KiB; write until EAGAIN).
     const chunk = [_]u8{0xFF} ** 4096;
     var filled: usize = 0;
     while (filled < 128 * 1024) {
-        const n = posix.write(fds[1], &chunk) catch break;
+        const n = compat_io.writeFd(fds[1], &chunk) catch break;
         filled += n;
     }
 
@@ -124,12 +119,12 @@ test "FfbForwarder: EAGAIN increments drops_eagain" {
 test "FfbForwarder: closed fd transitions to state=disabled" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
-    const fds = try posix.pipe2(.{});
-    defer posix.close(fds[0]);
+    const fds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(fds[0]);
 
     var fwd = FfbForwarder.init(fds[1]);
     // Close the write end before forwarding.
-    posix.close(fds[1]);
+    compat_io.closeFd(fds[1]);
 
     const payload = [_]u8{0x01};
     fwd.forward(.{ .report_id = 0x01, .data = &payload });
@@ -141,9 +136,9 @@ test "FfbForwarder: closed fd transitions to state=disabled" {
 test "FfbForwarder: disabled state short-circuits without writing" {
     if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
 
-    const fds = try posix.pipe2(.{});
-    defer posix.close(fds[0]);
-    defer posix.close(fds[1]);
+    const fds = try compat_io.pipe2(.{});
+    defer compat_io.closeFd(fds[0]);
+    defer compat_io.closeFd(fds[1]);
 
     var fwd = FfbForwarder.init(fds[1]);
     fwd.state = .disabled;

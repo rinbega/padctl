@@ -5,7 +5,7 @@
     .dependencies = .{
         .toml = .{
             .url = "https://github.com/sam701/zig-toml/archive/refs/heads/main.tar.gz",
-            .hash = "toml-0.3.0-bV14Be6EAQDr0fkyURz4jYFyTAMPcwlNN0FEPVjDnXTR",
+            .hash = "toml-0.3.0-bV14BTaHAQB9XGFQv5lCWvhV7u2iZz1YPZmF4byVFXc6",
         },
     },
     .minimum_zig_version = "0.15.0",

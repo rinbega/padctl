@@ -1,4 +1,7 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const compat_process = @import("compat_process");
+const fs = @import("compat_fs");
 
 pub const InstallOptions = struct {
     prefix: []const u8 = "/usr",
@@ -28,13 +31,13 @@ pub fn detectImmutableOs(allocator: std.mem.Allocator, root_prefix: []const u8) 
     // on unexpected errno (e.g. ELOOP/SymLinkLoop on some CI runners).
     const ostree_path = std.fmt.allocPrint(allocator, "{s}/run/ostree-booted", .{root_prefix}) catch return .none;
     defer allocator.free(ostree_path);
-    if (std.fs.cwd().statFile(ostree_path)) |_| {
+    if (fs.cwd().statFile(ostree_path)) |_| {
         return .ostree;
     } else |_| {}
 
     const usr_path = std.fmt.allocPrint(allocator, "{s}/usr", .{root_prefix}) catch return .none;
     defer allocator.free(usr_path);
-    if (std.fs.cwd().statFile(usr_path)) |stat| {
+    if (fs.cwd().statFile(usr_path)) |stat| {
         if (stat.mode & 0o200 == 0) return .read_only_usr;
     } else |_| {
         return .none;
@@ -48,7 +51,7 @@ pub fn shouldAbortForImmutable(kind: ImmutableKind, opts: InstallOptions) bool {
 
 pub fn resolveServiceDir(allocator: std.mem.Allocator, destdir: []const u8, prefix: []const u8, immutable: bool, user_service: bool) ![]const u8 {
     if (user_service) {
-        const home = std.posix.getenv("HOME") orelse return error.NoHomeDir;
+        const home = compat_io.getenv("HOME") orelse return error.NoHomeDir;
         return std.fmt.allocPrint(allocator, "{s}{s}/.config/systemd/user", .{ destdir, home });
     }
     if (immutable) {
@@ -70,24 +73,24 @@ pub fn resolveUdevDir(allocator: std.mem.Allocator, destdir: []const u8, prefix:
 }
 
 pub fn writeAll(fd: std.posix.fd_t, s: []const u8) void {
-    _ = std.posix.write(fd, s) catch {};
+    _ = compat_io.writeFd(fd, s) catch {};
 }
 
 pub fn ensureDir(path: []const u8) !void {
-    std.fs.makeDirAbsolute(path) catch |err| switch (err) {
+    fs.makeDirAbsolute(path) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
     };
 }
 
 pub fn ensureDirAll(allocator: std.mem.Allocator, path: []const u8) !void {
-    var components = std.ArrayList([]const u8){};
+    var components = std.ArrayList([]const u8).empty;
     defer components.deinit(allocator);
 
     var remaining = path;
     while (remaining.len > 1) {
         try components.append(allocator, remaining);
-        remaining = std.fs.path.dirname(remaining) orelse break;
+        remaining = fs.path.dirname(remaining) orelse break;
     }
 
     var i: usize = components.items.len;
@@ -101,12 +104,12 @@ pub fn ensureDirAll(allocator: std.mem.Allocator, path: []const u8) !void {
 }
 
 pub fn dirExistsAbsolute(path: []const u8) bool {
-    std.fs.accessAbsolute(path, .{}) catch return false;
+    fs.accessAbsolute(path, .{}) catch return false;
     return true;
 }
 
 pub fn dirIsNonEmpty(path: []const u8) bool {
-    var dir = std.fs.openDirAbsolute(path, .{ .iterate = true }) catch return false;
+    var dir = fs.openDirAbsolute(path, .{ .iterate = true }) catch return false;
     defer dir.close();
     var it = dir.iterate();
     while (it.next() catch return false) |entry| {
@@ -117,10 +120,10 @@ pub fn dirIsNonEmpty(path: []const u8) bool {
 }
 
 pub fn copyFile(src: []const u8, dst: []const u8) !void {
-    var src_file = try std.fs.openFileAbsolute(src, .{});
+    var src_file = try fs.openFileAbsolute(src, .{});
     defer src_file.close();
     const stat = try src_file.stat();
-    var dst_file = try std.fs.createFileAbsolute(dst, .{ .truncate = true });
+    var dst_file = try fs.createFileAbsolute(dst, .{ .truncate = true });
     defer dst_file.close();
     try dst_file.chmod(stat.mode & 0o777);
     var buf: [65536]u8 = undefined;
@@ -135,10 +138,10 @@ pub fn copyFile(src: []const u8, dst: []const u8) !void {
 pub fn atomicInstallBinary(allocator: std.mem.Allocator, src: []const u8, dst: []const u8) !void {
     const tmp = try std.fmt.allocPrint(allocator, "{s}.new", .{dst});
     defer allocator.free(tmp);
-    var src_file = try std.fs.openFileAbsolute(src, .{});
+    var src_file = try fs.openFileAbsolute(src, .{});
     defer src_file.close();
-    var tmp_file = try std.fs.createFileAbsolute(tmp, .{ .truncate = true });
-    errdefer std.fs.deleteFileAbsolute(tmp) catch {};
+    var tmp_file = try fs.createFileAbsolute(tmp, .{ .truncate = true });
+    errdefer fs.deleteFileAbsolute(tmp) catch {};
     errdefer tmp_file.close();
     var buf: [65536]u8 = undefined;
     while (true) {
@@ -149,12 +152,12 @@ pub fn atomicInstallBinary(allocator: std.mem.Allocator, src: []const u8, dst: [
     try tmp_file.chmod(0o755);
     try tmp_file.sync();
     // Rename before close: on rename failure errdefer closes the fd exactly once.
-    try std.posix.rename(tmp, dst);
+    try fs.renameAbsolute(tmp, dst);
     tmp_file.close();
 }
 
 pub fn runCmd(argv: []const []const u8) void {
-    var child = std.process.Child.init(argv, std.heap.page_allocator);
+    var child = compat_process.Child.init(argv, std.heap.page_allocator);
     child.stdin_behavior = .Ignore;
     child.stdout_behavior = .Inherit;
     child.stderr_behavior = .Inherit;
@@ -163,14 +166,14 @@ pub fn runCmd(argv: []const []const u8) void {
 
 /// Like runCmd but warns on non-zero exit. Used for critical steps (enable/start).
 pub fn runCmdWarn(argv: []const []const u8) void {
-    var child = std.process.Child.init(argv, std.heap.page_allocator);
+    var child = compat_process.Child.init(argv, std.heap.page_allocator);
     child.stdin_behavior = .Ignore;
     child.stdout_behavior = .Inherit;
     child.stderr_behavior = .Inherit;
     const term = child.spawnAndWait() catch {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "warning: failed to spawn: ") catch {};
-        _ = std.posix.write(std.posix.STDERR_FILENO, argv[0]) catch {};
-        _ = std.posix.write(std.posix.STDERR_FILENO, "\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "warning: failed to spawn: ") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, argv[0]) catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\n") catch {};
         return;
     };
     const failed = switch (term) {
@@ -178,13 +181,13 @@ pub fn runCmdWarn(argv: []const []const u8) void {
         else => true,
     };
     if (failed) {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "warning: failed: ") catch {};
-        _ = std.posix.write(std.posix.STDERR_FILENO, argv[0]) catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "warning: failed: ") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, argv[0]) catch {};
         for (argv[1..]) |a| {
-            _ = std.posix.write(std.posix.STDERR_FILENO, " ") catch {};
-            _ = std.posix.write(std.posix.STDERR_FILENO, a) catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, " ") catch {};
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, a) catch {};
         }
-        _ = std.posix.write(std.posix.STDERR_FILENO, "\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\n") catch {};
     }
 }
 
@@ -193,16 +196,16 @@ pub fn runCmdWarn(argv: []const []const u8) void {
 /// When stdin is not a TTY (CI / scripted install), return true
 /// without prompting so non-interactive runs proceed with cleanup.
 pub fn promptYesNoDefaultYes(question: []const u8) bool {
-    const is_tty = std.posix.isatty(std.posix.STDIN_FILENO);
+    const is_tty = compat_io.isatty(std.posix.STDIN_FILENO);
     if (!is_tty) {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "  ") catch {};
-        _ = std.posix.write(std.posix.STDERR_FILENO, question) catch {};
-        _ = std.posix.write(std.posix.STDERR_FILENO, " [Y/n] (non-interactive → Y)\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "  ") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, question) catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, " [Y/n] (non-interactive → Y)\n") catch {};
         return true;
     }
-    _ = std.posix.write(std.posix.STDERR_FILENO, "  ") catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, question) catch {};
-    _ = std.posix.write(std.posix.STDERR_FILENO, " [Y/n] ") catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, "  ") catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, question) catch {};
+    _ = compat_io.writeFd(std.posix.STDERR_FILENO, " [Y/n] ") catch {};
 
     var buf: [16]u8 = undefined;
     const n = std.posix.read(std.posix.STDIN_FILENO, &buf) catch return true;
@@ -220,7 +223,7 @@ pub fn parseYesNoDefaultYes(raw: []const u8) bool {
 
 /// Returns the GID for the named group by parsing /etc/group, or null on failure.
 pub fn groupGid(name: []const u8) ?std.os.linux.gid_t {
-    const f = std.fs.openFileAbsolute("/etc/group", .{}) catch return null;
+    const f = fs.openFileAbsolute("/etc/group", .{}) catch return null;
     defer f.close();
     var buf: [4096]u8 = undefined;
     const n = f.readAll(&buf) catch return null;
@@ -241,7 +244,7 @@ pub fn userInGroup(name: []const u8) bool {
     const target_gid = groupGid(name) orelse return false;
     if (std.os.linux.getegid() == target_gid) return true;
     var gids: [64]std.os.linux.gid_t = undefined;
-    const ret = std.os.linux.getgroups(gids.len, &gids[0]);
+    const ret = std.os.linux.getgroups(gids.len, gids[0..].ptr);
     if (ret > gids.len) return false;
     for (gids[0..ret]) |g| {
         if (g == target_gid) return true;
@@ -310,9 +313,9 @@ pub const EnvSnapshot = struct {
     pub fn fromProcess() EnvSnapshot {
         return .{
             .uid = std.os.linux.getuid(),
-            .home = std.posix.getenv("HOME"),
-            .sudo_user = std.posix.getenv("SUDO_USER"),
-            .sudo_uid = std.posix.getenv("SUDO_UID"),
+            .home = compat_io.getenv("HOME"),
+            .sudo_user = compat_io.getenv("SUDO_USER"),
+            .sudo_uid = compat_io.getenv("SUDO_UID"),
         };
     }
 };

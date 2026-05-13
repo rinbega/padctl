@@ -1,4 +1,5 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
 const testing = std.testing;
 const posix = std.posix;
 const render = @import("../debug/render.zig");
@@ -13,7 +14,7 @@ const layer_mod = @import("../core/layer.zig");
 
 test "renderFrame: empty raw slice does not panic" {
     var buf: [8192]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
+    var fbs = compat_io.fixedBufferStream(&buf);
     var gs = render.GamepadState{};
     try render.renderFrame(fbs.writer(), &gs, &.{}, false, .{}, .raw);
     try render.renderFrame(fbs.writer(), &gs, &[_]u8{0x42}, true, .{}, .raw);

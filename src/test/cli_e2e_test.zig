@@ -1,4 +1,6 @@
 // CLI E2E tests: install paths, XDG resolution, scan output/matching, config subcommands.
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 // Split from phase6_e2e_test.zig (non-validate sections).
 
 const std = @import("std");
@@ -98,7 +100,7 @@ test "XDG: findConfig finds file in first matching dir" {
     const file_path = try std.fmt.allocPrint(allocator, "{s}/probe.toml", .{tmp_path});
     defer allocator.free(file_path);
     {
-        const f = try std.fs.createFileAbsolute(file_path, .{});
+        const f = try fs.createFileAbsolute(file_path, .{});
         f.close();
     }
     const dirs = [_][]const u8{tmp_path};
@@ -119,7 +121,7 @@ test "scan output: VID:PID column fits 9 chars" {
 
 test "scan output: summary line format" {
     const allocator = testing.allocator;
-    var out: std.ArrayList(u8) = .{};
+    var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
     try out.writer(allocator).print("{d} device(s) found, {d} matched, {d} unmatched.\n", .{ 3, 2, 1 });
     try testing.expect(std.mem.indexOf(u8, out.items, "3 device(s) found") != null);
@@ -129,7 +131,7 @@ test "scan output: summary line format" {
 
 test "scan output: unmatched capture hint format" {
     const allocator = testing.allocator;
-    var out: std.ArrayList(u8) = .{};
+    var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
     const vid: u16 = 0x37d7;
     const pid: u16 = 0x2401;
@@ -181,12 +183,12 @@ test "config edit: no mapping found error" {
 // it and may block in the kernel against UHID-backed virtual devices. CI
 // runners have no hidraw devices and exercise the failure path correctly.
 test "config test: no hidraw device error" {
-    var dir = std.fs.openDirAbsolute("/sys/class/hidraw", .{ .iterate = true }) catch null;
+    var dir = fs.openDirAbsolute("/sys/class/hidraw", .{ .iterate = true }) catch null;
     if (dir) |*d| {
         defer d.close();
         var it = d.iterate();
         if ((it.next() catch null) != null) return error.SkipZigTest;
     }
-    const result = config_test_mod.run(testing.allocator, null, null, std.io.null_writer);
+    const result = config_test_mod.run(testing.allocator, null, null, compat_io.null_writer);
     try testing.expectError(error.NoHidrawDevice, result);
 }

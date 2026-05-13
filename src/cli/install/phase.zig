@@ -1,4 +1,6 @@
 const std = @import("std");
+const compat_io = @import("compat_io");
+const fs = @import("compat_fs");
 const plan_mod = @import("plan.zig");
 const services = @import("services.zig");
 const udev = @import("udev.zig");
@@ -18,18 +20,18 @@ pub fn run(allocator: std.mem.Allocator, opts: InstallOptions) !void {
     if (opts.destdir.len == 0 and std.os.linux.getuid() != 0 and
         (opts.user_service orelse true) == false)
     {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "error: system-wide install requires root — use: sudo padctl install\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: system-wide install requires root — use: sudo padctl install\n") catch {};
         std.process.exit(1);
     }
 
     if (opts.immutable and opts.no_immutable) {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "error: --immutable and --no-immutable are mutually exclusive\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: --immutable and --no-immutable are mutually exclusive\n") catch {};
         std.process.exit(1);
     }
 
     const immutable_probe = detectImmutableOs(allocator, if (opts.destdir.len > 0) opts.destdir else "");
     if (shouldAbortForImmutable(immutable_probe, opts)) {
-        _ = std.posix.write(std.posix.STDERR_FILENO,
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO,
             \\error: immutable OS detected (files under /usr are read-only).
             \\Standard install will not work correctly on this system.
             \\
@@ -59,9 +61,9 @@ pub fn run(allocator: std.mem.Allocator, opts: InstallOptions) !void {
         try migration.ensureUserXdgDirs(allocator, home);
     }
 
-    const self_path = try std.fs.selfExePathAlloc(allocator);
+    const self_path = try fs.selfExePathAlloc(allocator);
     defer allocator.free(self_path);
-    const self_dir = std.fs.path.dirname(self_path) orelse ".";
+    const self_dir = fs.path.dirname(self_path) orelse ".";
 
     try services.installBinaries(allocator, &plan, self_path, self_dir);
     try services.installServiceFiles(allocator, &plan);
@@ -76,7 +78,7 @@ pub fn run(allocator: std.mem.Allocator, opts: InstallOptions) !void {
     try udev.writeImuUdevRules(allocator, &plan);
     udev.writeModulesLoad(allocator, plan.opts.destdir, plan.prefix, plan.effective_immutable);
 
-    var installed_mappings = std.ArrayList([]const u8){};
+    var installed_mappings = std.ArrayList([]const u8).empty;
     defer installed_mappings.deinit(allocator);
     var mapping_failed = try mappings.installMappings(allocator, &plan, self_dir, &installed_mappings);
     if (installed_mappings.items.len > 0) {
@@ -87,13 +89,13 @@ pub fn run(allocator: std.mem.Allocator, opts: InstallOptions) !void {
     if (plan.do_enable_systemctl) {
         services.runSystemctlPhase(&plan);
     } else if (!plan.staging_mode) {
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\nReloading system daemons...\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\nReloading system daemons...\n") catch {};
         runCmd(&.{ "udevadm", "control", "--reload-rules" });
         runCmd(&.{ "udevadm", "trigger" });
     }
 
     if (mapping_failed) {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "\nInstall completed with mapping errors.\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "\nInstall completed with mapping errors.\n") catch {};
         return error.MappingInstallFailed;
     }
 
@@ -103,11 +105,11 @@ pub fn run(allocator: std.mem.Allocator, opts: InstallOptions) !void {
 
 fn printCompletionHint(plan: *const InstallPlan) void {
     if (plan.staging_mode) {
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\nInstall complete (staged).\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\nInstall complete (staged).\n") catch {};
         return;
     }
     if (plan.opts.user_service != null and plan.opts.user_service.? == false) {
-        _ = std.posix.write(std.posix.STDOUT_FILENO,
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO,
             \\
             \\Install complete. User service NOT started (--no-user-service given).
             \\
@@ -118,7 +120,7 @@ fn printCompletionHint(plan: *const InstallPlan) void {
         return;
     }
     if (plan.will_start_user_service and plan.is_root and
-        (plan.sudo_user orelse "").len != 0)
+        plan.sudo_user != null and plan.sudo_user.?.len != 0)
     {
         const action_sudo = if (plan.opts.no_start and plan.opts.no_enable)
             "installed via sudo -u $SUDO_USER (neither enabled nor started — --no-enable --no-start given)"
@@ -128,9 +130,9 @@ fn printCompletionHint(plan: *const InstallPlan) void {
             "started via sudo -u $SUDO_USER (not enabled — --no-enable given); run `systemctl --user enable padctl.service` as that user to auto-start on login"
         else
             "enabled and started via sudo -u $SUDO_USER";
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\nInstall complete. User service ") catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, action_sudo) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO,
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\nInstall complete. User service ") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, action_sudo) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO,
             \\.
             \\
             \\Verify:
@@ -151,9 +153,9 @@ fn printCompletionHint(plan: *const InstallPlan) void {
             "started (not enabled — --no-enable given); run `systemctl --user enable padctl.service` to auto-start on login"
         else
             "enabled and started";
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\nInstall complete. User service ") catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, action) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO,
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\nInstall complete. User service ") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, action) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO,
             \\.
             \\
             \\Verify:
@@ -165,12 +167,12 @@ fn printCompletionHint(plan: *const InstallPlan) void {
         ) catch {};
         return;
     }
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "\nInstall complete.\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\nInstall complete.\n") catch {};
 }
 
 fn printInputGroupHint() void {
     if (userInGroup("input")) return;
-    _ = std.posix.write(std.posix.STDOUT_FILENO,
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO,
         \\
         \\[padctl] Note: /dev/uhid and /dev/uinput now grant rw to 'input' group members.
         \\[padctl] For 0-sudo UHID access from SSH/headless/test sessions, add yourself:
@@ -185,12 +187,12 @@ pub fn uninstall(allocator: std.mem.Allocator, opts: InstallOptions) !void {
     const is_root = std.os.linux.getuid() == 0;
     const effective_user_service = opts.user_service orelse !is_root;
     if (opts.destdir.len == 0 and !is_root and !effective_user_service) {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "error: system-wide uninstall requires root — use: sudo padctl uninstall\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: system-wide uninstall requires root — use: sudo padctl uninstall\n") catch {};
         std.process.exit(1);
     }
 
     if (opts.immutable and opts.no_immutable) {
-        _ = std.posix.write(std.posix.STDERR_FILENO, "error: --immutable and --no-immutable are mutually exclusive\n") catch {};
+        _ = compat_io.writeFd(std.posix.STDERR_FILENO, "error: --immutable and --no-immutable are mutually exclusive\n") catch {};
         std.process.exit(1);
     }
 
@@ -220,7 +222,7 @@ pub fn uninstall(allocator: std.mem.Allocator, opts: InstallOptions) !void {
 
     // PR #145: cover both /lib/systemd/user/padctl.service and
     // /etc/systemd/user/padctl.service across upgrade paths.
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "  info: removing legacy padctl-resume.service files if present\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  info: removing legacy padctl-resume.service files if present\n") catch {};
     const files = [_][]const u8{
         "/bin/padctl",
         "/bin/padctl-capture",
@@ -240,14 +242,14 @@ pub fn uninstall(allocator: std.mem.Allocator, opts: InstallOptions) !void {
     for (files) |suffix| {
         const path = try std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ destdir, prefix, suffix });
         defer allocator.free(path);
-        std.fs.deleteFileAbsolute(path) catch continue;
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "  removed ") catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, path) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+        fs.deleteFileAbsolute(path) catch continue;
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  removed ") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, path) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
     }
 
     if (effective_user_service) {
-        if (std.posix.getenv("HOME")) |home| {
+        if (compat_io.getenv("HOME")) |home| {
             const user_units = [_][]const u8{
                 "/.config/systemd/user/padctl.service",
                 "/.config/systemd/user/padctl-resume.service",
@@ -255,10 +257,10 @@ pub fn uninstall(allocator: std.mem.Allocator, opts: InstallOptions) !void {
             for (user_units) |suffix| {
                 const user_unit = try std.fmt.allocPrint(allocator, "{s}{s}", .{ home, suffix });
                 defer allocator.free(user_unit);
-                if (std.fs.deleteFileAbsolute(user_unit)) |_| {
-                    _ = std.posix.write(std.posix.STDOUT_FILENO, "  removed ") catch {};
-                    _ = std.posix.write(std.posix.STDOUT_FILENO, user_unit) catch {};
-                    _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+                if (fs.deleteFileAbsolute(user_unit)) |_| {
+                    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  removed ") catch {};
+                    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, user_unit) catch {};
+                    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
                 } else |_| {}
             }
         }
@@ -267,14 +269,14 @@ pub fn uninstall(allocator: std.mem.Allocator, opts: InstallOptions) !void {
     {
         const old_unit = try std.fmt.allocPrint(allocator, "{s}/etc/systemd/system/padctl.service", .{destdir});
         defer allocator.free(old_unit);
-        if (std.fs.accessAbsolute(old_unit, .{})) |_| {
-            _ = std.posix.write(std.posix.STDERR_FILENO, "hint: legacy system unit still present — run: sudo systemctl disable --now padctl\n") catch {};
+        if (fs.accessAbsolute(old_unit, .{})) |_| {
+            _ = compat_io.writeFd(std.posix.STDERR_FILENO, "hint: legacy system unit still present — run: sudo systemctl disable --now padctl\n") catch {};
         } else |_| {}
     }
 
     const share_dir = try std.fmt.allocPrint(allocator, "{s}{s}/share/padctl", .{ destdir, prefix });
     defer allocator.free(share_dir);
-    std.fs.deleteTreeAbsolute(share_dir) catch {};
+    fs.deleteTreeAbsolute(share_dir) catch {};
 
     {
         const legacy_resume = [_][]const u8{
@@ -284,20 +286,20 @@ pub fn uninstall(allocator: std.mem.Allocator, opts: InstallOptions) !void {
         for (legacy_resume) |suffix| {
             const path = try std.fmt.allocPrint(allocator, "{s}{s}", .{ destdir, suffix });
             defer allocator.free(path);
-            std.fs.deleteFileAbsolute(path) catch continue;
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "  removed ") catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, path) catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+            fs.deleteFileAbsolute(path) catch continue;
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  removed ") catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, path) catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
         }
     }
 
     {
         const path = try std.fmt.allocPrint(allocator, "{s}/etc/systemd/user/padctl.service", .{destdir});
         defer allocator.free(path);
-        if (std.fs.deleteFileAbsolute(path)) |_| {
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "  removed ") catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, path) catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+        if (fs.deleteFileAbsolute(path)) |_| {
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  removed ") catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, path) catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
         } else |_| {}
     }
 
@@ -315,35 +317,35 @@ pub fn uninstall(allocator: std.mem.Allocator, opts: InstallOptions) !void {
         for (etc_files) |suffix| {
             const path = try std.fmt.allocPrint(allocator, "{s}{s}", .{ destdir, suffix });
             defer allocator.free(path);
-            std.fs.deleteFileAbsolute(path) catch continue;
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "  removed ") catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, path) catch {};
-            _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+            fs.deleteFileAbsolute(path) catch continue;
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  removed ") catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, path) catch {};
+            _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
         }
         const dropin_dir = try std.fmt.allocPrint(allocator, "{s}/etc/systemd/system/padctl.service.d", .{destdir});
         defer allocator.free(dropin_dir);
-        std.fs.deleteTreeAbsolute(dropin_dir) catch {};
+        fs.deleteTreeAbsolute(dropin_dir) catch {};
     }
 
     for (opts.mappings) |mapping_name| {
         if (!udev.isValidIdentifier(mapping_name)) continue;
         const path = try std.fmt.allocPrint(allocator, "{s}/etc/padctl/mappings/{s}.toml", .{ destdir, mapping_name });
         defer allocator.free(path);
-        std.fs.deleteFileAbsolute(path) catch continue;
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "  removed ") catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, path) catch {};
-        _ = std.posix.write(std.posix.STDOUT_FILENO, "\n") catch {};
+        fs.deleteFileAbsolute(path) catch continue;
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "  removed ") catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, path) catch {};
+        _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\n") catch {};
     }
 
     {
         const path = try std.fmt.allocPrint(allocator, "{s}/run/padctl/padctl.pid", .{destdir});
         defer allocator.free(path);
-        std.fs.deleteFileAbsolute(path) catch {};
+        fs.deleteFileAbsolute(path) catch {};
     }
     {
         const path = try std.fmt.allocPrint(allocator, "{s}/run/padctl/padctl.sock", .{destdir});
         defer allocator.free(path);
-        std.fs.deleteFileAbsolute(path) catch {};
+        fs.deleteFileAbsolute(path) catch {};
     }
 
     if (destdir.len == 0) {
@@ -357,5 +359,5 @@ pub fn uninstall(allocator: std.mem.Allocator, opts: InstallOptions) !void {
         runCmd(&.{ "udevadm", "control", "--reload-rules" });
     }
 
-    _ = std.posix.write(std.posix.STDOUT_FILENO, "\nUninstall complete.\n") catch {};
+    _ = compat_io.writeFd(std.posix.STDOUT_FILENO, "\nUninstall complete.\n") catch {};
 }
